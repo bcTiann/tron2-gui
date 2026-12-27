@@ -226,14 +226,16 @@ class Vision:
         self.packet = self.point = self.pose = None
         self.inspect = False
         self.views = {}
-        self.draw()
-        if self._worker is not None:
-            self._worker.shutdown(wait=False, cancel_futures=True)
-            self._worker = None
-
-        if self._cameras is not None:
-            self._cameras.shutdown(wait=False, cancel_futures=True)
-            self._cameras = None
+        try:
+            self.draw()
+        finally:
+            # Release both pools even if the viewer has already disconnected.
+            if self._worker is not None:
+                self._worker.shutdown(wait=False, cancel_futures=True)
+                self._worker = None
+            if self._cameras is not None:
+                self._cameras.shutdown(wait=False, cancel_futures=True)
+                self._cameras = None
 
     def start_live(self):
         from .rgbd import LiveRGBD

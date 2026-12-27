@@ -38,6 +38,7 @@ class Survey:
         self.show_box = False
         self.editing = None
         self.job = None
+        self.auto_paused = None
         self.future = None
         self.executor = ThreadPoolExecutor(1, thread_name_prefix="survey")
         self.deadline = None
@@ -49,7 +50,22 @@ class Survey:
         self.stop()
         self.executor.shutdown(wait=False, cancel_futures=True)
 
+    def set_unattended(self, unattended):
+        """Only resume a pause that we initiated for this particular scan."""
+        job = self.job
+        if unattended:
+            if job and job.state == "running" and not job.pause.is_set():
+                self.auto_paused = job
+                job.pause.set()
+        elif self.auto_paused:
+            if job is self.auto_paused:
+                job.pause.clear()
+                if job.state == "paused":
+                    job.state = "running"
+            self.auto_paused = None
+
     def stop(self):
+        self.auto_paused = None
         self.deadline = None
         if self.job:
             self.job.cancel.set()
@@ -197,6 +213,7 @@ class Survey:
         elif command in ("miss", "envelope", "numbers"):
             self.options[command] = not self.options[command]
         elif command == "control" and self.job:
+            self.auto_paused = None
             if value == "pause":
                 self.job.pause.set()
             elif value == "resume":

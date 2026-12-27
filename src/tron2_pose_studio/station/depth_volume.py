@@ -4,7 +4,8 @@ Only display data goes through this module. Pixel picks keep their original
 depth/pose and 3-D picks must be backed by a current sensor pixel.
 """
 import ctypes as ct
-from concurrent.futures import wait
+from concurrent.futures import CancelledError
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import lru_cache
 import json
@@ -81,6 +82,23 @@ def robot_samples(mask):
         if "_jaw_" in name:
             jaws[name] = (center, rotation)
     return surfaces, jaws
+
+
+def _run_batch(pool, fn, items):
+    """Keep native buffers alive until every submitted task has stopped using them."""
+    futures = []
+    try:
+        for item in items:
+            futures.append(pool.submit(fn, item))
+        # shutdown(cancel_futures=True) can remove a queued job without notifying
+        # concurrent.futures.wait(). result() observes cancellation directly.
+        return [future.result() for future in futures]
+    except BaseException:
+        # Also drain siblings on a failed submit, scan error or cancellation.
+        for future in futures:
+            with suppress(CancelledError):
+                future.exception()
+        raise
 
 
 class Volume:
@@ -204,9 +222,8 @@ class Volume:
                 jobs.append((name,view,[] if show_body else parts,spec))
             else:
                 observations[name] = self.latest[name]
-        futures = [pool.submit(self.observe,item) for item in jobs]
-        for item, future in zip(jobs, futures, strict=True):
-            obs = future.result()
+        results = _run_batch(pool, self.observe, jobs)
+        for item, obs in zip(jobs, results, strict=True):
             name = item[0]
             observations[name] = self.latest[name] = obs
             eye = EYES.index(name)
@@ -241,9 +258,7 @@ class Volume:
             n,m = counts[i]
             return cloud[:m], profile[:n]
 
-        jobs = [pool.submit(scan,i) for i in range(4)]
-        wait(jobs)
-        clouds, profiles = zip(*(job.result() for job in jobs),strict=True)
+        clouds, profiles = zip(*_run_batch(pool, scan, range(4)), strict=True)
         n = sum(map(len,profiles))
         result = {}
         if any(map(len,clouds)):

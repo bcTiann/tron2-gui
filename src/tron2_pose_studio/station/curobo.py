@@ -31,11 +31,15 @@ class Channel:
         self.lock = threading.Lock()
         self.proc = None
         self.retry_at = 0.0
+        self.retry_delay = 0
 
     def close(self):
         proc, self.proc = self.proc, None
         if proc is not None:
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass  # The relay may already be gone when we flush buffered data.
             if proc.poll() is None:
                 proc.terminate()
                 try:
@@ -46,57 +50,50 @@ class Channel:
             proc.stdout.close()
 
     def request(self, req, cancel):
+        if cancel.is_set():
+            raise CancelledError
         packet = json.dumps(req, allow_nan=False, separators=(",", ":")).encode() + b"\n"
-        with self.lock:
-            if cancel.is_set():
-                raise CancelledError
-            if time.monotonic() < self.retry_at:
-                raise ConnectionError("GPU reconnect pending")
-            try:
-                if self.proc is None or self.proc.poll() is not None:
-                    self.close()
-                    path = os.environ["TRON2_CUROBO_DIR"]
-                    self.proc = subprocess.Popen(
-                        [
-                            "ssh",
-                            "-T",
-                            "-oBatchMode=yes",
-                            "-oConnectTimeout=4",
-                            "-oServerAliveInterval=4",
-                            "-oServerAliveCountMax=2",
-                            os.environ["TRON2_CUROBO_HOST"],
-                            "cd " + shlex.quote(path) + " && exec python3 -u relay.py",
-                        ],
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.PIPE,
-                    )
-                proc = self.proc
-                # A bounded wait also covers a remote interpreter hung inside CUDA.
-                timeout = threading.Timer(28, proc.kill)
-                timeout.daemon = True
-                timeout.start()
-                try:
-                    proc.stdin.write(packet)
-                    proc.stdin.flush()
-                    line = proc.stdout.readline(4096)
-                    if not line:
-                        raise EOFError("GPU worker disconnected")
-                    meta = json.loads(line)
-                    if meta.get("version") != 1:
-                        raise ValueError(meta.get("error", "GPU protocol version"))
-                    size = meta["bytes"]
-                    if not 0 <= size <= len(req["index"]) * (3 + 256 * 28):
-                        raise ValueError("GPU response size")
-                    body = proc.stdout.read(size)
-                    if len(body) != size:
-                        raise EOFError("Truncated GPU response")
-                finally:
-                    timeout.cancel()
-                return meta, body
-            except Exception:
-                self.close()
-                self.retry_at = time.monotonic() + 5
-                raise
+        if self.proc is None or self.proc.poll() is not None:
+            self.close()
+            path = os.environ["TRON2_CUROBO_DIR"]
+            self.proc = subprocess.Popen(
+                [
+                    "ssh",
+                    "-T",
+                    "-oBatchMode=yes",
+                    "-oConnectTimeout=4",
+                    "-oServerAliveInterval=4",
+                    "-oServerAliveCountMax=2",
+                    os.environ["TRON2_CUROBO_HOST"],
+                    "cd " + shlex.quote(path) + " && exec python3 -u relay.py",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL if self.retry_delay else None,
+            )
+        proc = self.proc
+        # A bounded wait also covers a remote interpreter hung inside CUDA.
+        timeout = threading.Timer(28, proc.kill)
+        timeout.daemon = True
+        timeout.start()
+        try:
+            proc.stdin.write(packet)
+            proc.stdin.flush()
+            line = proc.stdout.readline(4096)
+            if not line:
+                raise EOFError("GPU worker disconnected")
+            meta = json.loads(line)
+            if meta.get("version") != 1:
+                raise ValueError(meta.get("error", "GPU protocol version"))
+            size = meta["bytes"]
+            if not 0 <= size <= len(req["index"]) * (3 + 256 * 28):
+                raise ValueError("GPU response size")
+            body = proc.stdout.read(size)
+            if len(body) != size:
+                raise EOFError("Truncated GPU response")
+        finally:
+            timeout.cancel()
+        return meta, body
 
 
 channel = Channel()
@@ -142,6 +139,35 @@ def request_data(e, layout, ids, all_solutions):
         "deep": os.getenv("TRON2_CUROBO_DEEP") == "1",
         "all": all_solutions,
     }
+
+
+def try_scan_chunk(e, layout, ids, cancel, all_solutions=False):
+    """Try one uncached chunk. A failed relay never makes local scans wait for a retry."""
+    with channel.lock:
+        if cancel.is_set():
+            raise CancelledError
+        if time.monotonic() < channel.retry_at:
+            return None
+        try:
+            result = scan_chunk(e, layout, ids, cancel, all_solutions)
+        except CancelledError:
+            raise
+        except Exception as exc:
+            try:
+                channel.close()
+            except OSError:
+                log.debug("Could not close cuRobo relay", exc_info=True)
+            if not channel.retry_delay:
+                log.warning("cuRobo unavailable, continuing locally: %s", exc)
+            channel.retry_delay = min(300, channel.retry_delay * 2) if channel.retry_delay else 5
+            channel.retry_at = time.monotonic() + channel.retry_delay
+            log.debug("Retry cuRobo in %ds on the next cache miss", channel.retry_delay, exc_info=True)
+            return None
+        if channel.retry_delay:
+            log.info("cuRobo available again")
+            channel.retry_delay = 0
+            channel.retry_at = 0.0
+        return result
 
 
 def scan_chunk(e, layout, ids, cancel, all_solutions=False):

@@ -287,14 +287,10 @@ class Scan:
                                 todo = remaining
                                 gate()
                                 if todo:
-                                    try:
-                                        remote = curobo.scan_chunk(
-                                            e, self.layout, np.array([i for i, _ in todo]), self.cancel, paths
-                                        )
-                                    except CancelledError:
-                                        raise
-                                    except Exception:
-                                        log.warning("cuRobo unavailable, continuing on Mac", exc_info=True)
+                                    remote = curobo.try_scan_chunk(
+                                        e, self.layout, np.array([i for i, _ in todo]), self.cancel, paths
+                                    )
+                                    if remote is None:
                                         use_gpu = False
                                         self.backend = "fallback"
                                     gate()

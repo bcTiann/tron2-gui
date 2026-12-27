@@ -247,6 +247,8 @@ class Station:
             self.isaac = Isaac(args, calibration, self.post)
         self.motion = WebMotion() if args.enable_motion and not unified else None
         self.stop = Event()
+        self.idle_timeout = args.idle_timeout
+        self.idle_since = None
         self.queue = Queue()
         self.server = server
         self.record = args.record
@@ -357,8 +359,8 @@ class Station:
 
     def start(self):
         Thread(target=self.bridge.serve_forever, daemon=True).start()
-        self.server.on_client_connect(self.connect)
         self.server.on_client_disconnect(self.disconnected)
+        self.server.on_client_connect(self.connect)
         self.invalidate()
         self.worker = Thread(target=self.run, daemon=True)
         self.worker.start()
@@ -368,6 +370,9 @@ class Station:
 
     def close(self):
         self.stop.set()
+        self.cancel.set()
+        self.program.cancel.set()
+        self.survey.stop()
         if self.execution:
             self.execution.cancel.set()
             self.execution.thread.join(timeout=1)
@@ -378,12 +383,10 @@ class Station:
         self.link.close()
         if self.motion and self.link.thread:
             self.link.thread.join(timeout=4)
-        self.program.cancel.set()
         self.bridge.shutdown()
         if hasattr(self, "worker"):
             self.worker.join(timeout=2)
         self.vision.close()
-        self.cancel.set()
         for planner in (self.movep, self.movel):
             if planner:
                 with planner.lock:
@@ -2013,13 +2016,28 @@ class Station:
             "playing": self.playing,
         }
 
+    def idle_expired(self, now):
+        # In particular, never tear down a live robot, simulation or edited sequence.
+        if (
+            not self.idle_timeout or self.access or self.peers or self.server.get_clients()
+            or self.execution or self.link.busy or self.link.owner is not None
+            or (self.link.thread and self.link.thread.is_alive())
+            or self.isaac or (self.sources and (self.sources.sim or self.sources.busy(self)))
+            or self.program.pending or self.program.steps or self.dirty
+        ):
+            self.idle_since = None
+            return False
+        if self.idle_since is None:
+            self.idle_since = now
+        return now - self.idle_since >= self.idle_timeout
+
     def run(self):
         last = monotonic()
         while not self.stop.is_set():
             try:
                 timeout = (
                     0.033
-                    if self.playing or self.program.playing or self.auto_due or self.survey.deadline
+                    if self.playing or self.program.playing or self.auto_due or (self.survey.deadline and self.peers)
                     else 0.2
                 )
                 events = [self.queue.get(timeout=timeout)]
@@ -2059,9 +2077,19 @@ class Station:
                         self.notice = "size"
                     except (IndexError, KeyError, TypeError, ValueError, AssertionError):
                         self.notice = "invalid"
-                changed = self.survey.tick(self.dragging)
+                if self.stop.is_set():
+                    break
+                if self.idle_expired(now):
+                    print("无人连接，退出工作空间 / Idle workspace stopped", flush=True)
+                    self.stop.set()
+                    break
+                unattended = self.idle_timeout and not self.peers
+                self.survey.set_unattended(bool(unattended))
+                changed = not unattended and self.survey.tick(self.dragging)
                 changed = self.preview_linear(now) or changed
                 changed = self.tick_auto_plan(now) or changed
+                if not self.peers:
+                    continue
                 if not (
                     refresh or changed or events or was_playing or (self.link.owner and not self.offline)
                 ):

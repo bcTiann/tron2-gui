@@ -19,7 +19,7 @@ TIMING = find_spec("ruckig") and find_spec("ompl")
 class StudioModes(TestCase):
     def test_studio_accepts_explicit_motion(self):
         args = SimpleNamespace(studio=True, enable_motion=True, fetch_model=False)
-        with patch.object(cli, "parse_options", return_value=args), patch.object(cli, "models") as models:
+        with patch.object(cli, "parse_options", return_value=args), patch.object(cli, "_model_files") as models:
             models.side_effect = ValueError("model sentinel")
             with self.assertRaisesRegex(SystemExit, "model sentinel"):
                 cli.main()

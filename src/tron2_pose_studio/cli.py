@@ -6,6 +6,7 @@ import re
 import signal
 import sys
 from pathlib import Path
+from threading import Event
 
 from . import assets
 from .station import ISAAC_TASKS
@@ -129,6 +130,10 @@ def parse_options(argv=None):
     parser.add_argument("--camera-host", help="SSH [user@]host for synchronized ROS 2 head capture")
     parser.add_argument("--initial-preview", type=Path, help="Single pose JSON with robot_accid")
     parser.add_argument("--preset-file", type=Path, help="Override the per-device preset file")
+    parser.add_argument(
+        "--idle-timeout", type=int, default=1800, metavar="SECONDS",
+        help="Stop an unattended workspace after 1800s (0 keeps it running)",
+    )
     parser.add_argument("--no-browser", action="store_true", help="Print URL without opening a browser")
     parser.add_argument(
         "--studio-sources",
@@ -138,6 +143,8 @@ def parse_options(argv=None):
     parser.add_argument("--planner-host", help="Optional SSH host for offline MoveP / MoveL")
     parser.add_argument("--planner-root", help="Absolute RoboDojo root for the offline planner")
     args = parser.parse_args(argv)
+    if not 0 <= args.idle_timeout <= 2_147_483_647:
+        parser.error("--idle-timeout must be 0 to 2147483647 seconds")
     if args.planner_host or args.planner_root:
         if not (args.studio and args.planner_host and args.planner_root
                 and re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*", args.planner_host)
@@ -243,7 +250,7 @@ def parse_options(argv=None):
     return args
 
 
-def models(args):
+def _model_files(args):
     from types import SimpleNamespace
 
     from .calibration import Tron2Calibration
@@ -267,6 +274,11 @@ def models(args):
 
         calibration = SimulationRig(vendor)
         print("Isaac Lab · virtual RGB-D cameras · 640×480", flush=True)
+    return calibration, assembly, vendor, camera
+
+
+def models(args):
+    calibration, assembly, vendor, camera = _model_files(args)
     return calibration, load_visual_urdf(assembly, vendor, reach=getattr(args, "reach", False)), camera
 
 
@@ -287,7 +299,7 @@ def main(argv=None):
             assets.full_model(assets.CACHE, fetch=True)
             print(f"Verified {assets.CACHE}")
             return
-        calibration, urdf, camera = models(args)
+        calibration, assembly, vendor, camera = _model_files(args)
     except (ValueError, OSError, ImportError, KeyError) as exc:
         raise SystemExit(f"TRON2 setup failed: {exc}") from exc
 
@@ -297,9 +309,58 @@ def main(argv=None):
         host="127.0.0.1", port=args.port, label="Tron2 GUI" if args.studio else "Tron2 GUI · Classic"
     )
     studio = None
+    wake = Event()
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+        wake.set()
+        if studio is not None:
+            studio.stop.set()
+
+    def announce():
+        url = f"http://127.0.0.1:{server.get_port()}/"
+        mode = "OFFLINE" if args.offline else "READ ONLY" if args.read_only else "HARDWARE CONTROL"
+        print(f"{args.robot_id} · {mode} · {url}", flush=True)
+        if not args.no_browser:
+            import webbrowser
+
+            webbrowser.open(url)
+
     try:
         if server.get_port() != args.port:
             raise SystemExit(f"Port {args.port} busy. Set --port to another local port.")
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, stop)
+        # Explicit standalone Isaac launches are jobs, even with no browser.
+        lazy = args.studio and (args.studio_sources or not args.isaac_host)
+        if args.studio:
+            import mujoco as mj
+
+            # Limit the extra mesh compiler cache in this CLI process only.
+            cache = mj.mj_getCache()
+            mj.mj_setCacheCapacity(cache, min(mj.mj_getCacheCapacity(cache), 64 * 1024**2))
+        if lazy:
+            from .station.scene import Viewport
+
+            server.scene.set_up_direction("+z")
+            Viewport.camera(server.initial_camera, "home", None)
+            server.on_client_connect(lambda client: wake.set())
+            if args.idle_timeout:
+                print(
+                    f"无人连接时自动退出 / Idle timeout: {args.idle_timeout}s (--idle-timeout 0 to disable)",
+                    flush=True,
+                )
+            announce()
+            if not wake.wait(args.idle_timeout or None) or stopping:
+                return
+        try:
+            urdf = load_visual_urdf(assembly, vendor, reach=args.reach)
+        except (ValueError, OSError, ImportError, KeyError) as exc:
+            raise SystemExit(f"TRON2 setup failed: {exc}") from exc
+        if stopping:
+            return
         if args.studio:
             from .station.app import Station
 
@@ -308,21 +369,18 @@ def main(argv=None):
             from .studio import Studio
 
             studio = Studio(server, args, calibration, urdf, camera)
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            signal.signal(sig, lambda *_: studio.stop.set())
+        if stopping:
+            return
         studio.start()
-        url = f"http://127.0.0.1:{server.get_port()}/"
-        mode = "OFFLINE" if args.offline else "READ ONLY" if args.read_only else "HARDWARE CONTROL"
-        print(f"{args.robot_id} · {mode} · {url}", flush=True)
-        if not args.no_browser:
-            import webbrowser
-
-            webbrowser.open(url)
+        if not lazy:
+            announce()
         studio.stop.wait()
     finally:
-        if studio is not None:
-            studio.close()
-        server.stop()
+        try:
+            if studio is not None:
+                studio.close()
+        finally:
+            server.stop()
 
 
 if __name__ == "__main__":

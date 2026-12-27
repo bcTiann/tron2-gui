@@ -4,6 +4,7 @@ import itertools
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from pathlib import Path
+from threading import Lock
 
 import mujoco as mj
 import numpy as np
@@ -154,10 +155,35 @@ def samples(path, step=_SAMPLE_STEP_RAD):
         yield from np.linspace(a, b, n + 1)[1:]
 
 
-@lru_cache(4)
+_model_lock = Lock()
+
+
 def model(
     xml, cameras, table_center, table_size, height, obstacles=(), include_table=True,
     table_yaw=0.0, jaw_overlap_m=0.0, fixed_pairs=(),
+):
+    # The table-free model is shared by FK and the camera self-mask. Moving
+    # the desk cannot change it, but fixtures are anchored to desk height.
+    if not include_table:
+        table_center = table_size = None
+        table_yaw = jaw_overlap_m = 0.0
+    if not obstacles:
+        height = None
+
+    # lru_cache alone permits concurrent misses. One mesh compilation per
+    # scan thread can otherwise allocate several GiB before the first hit.
+    with _model_lock:
+        return _compiled_model(
+            xml, cameras, table_center, table_size, height, obstacles, include_table,
+            table_yaw, jaw_overlap_m, fixed_pairs,
+        )
+
+
+# Keep the three common variants: no desk, rigid desk and compliant jaw contact.
+@lru_cache(3)
+def _compiled_model(
+    xml, cameras, table_center, table_size, height, obstacles, include_table,
+    table_yaw, jaw_overlap_m, fixed_pairs,
 ):
     spec = mj.MjSpec.from_file(xml)
     allow_closed_pads(spec)

@@ -14,6 +14,15 @@ The browser opens [localhost](http://127.0.0.1:8767/). On first launch the app d
 - A checks joint limits. B adds endpoint collision checks. C searches for a path from the current start. A green point under B can still fail C.
 - Inspect the planned path and duration. Use **Target → Joint angles** to edit J1–J7. To run the original pendant separately, use `uv run --locked tron2-classic --offline`.
 
+## Running in the background
+
+The workspace loads the meshes and starts planning on the first browser connection. Closing the last tab pauses automatic scans until you reconnect. An unattended workspace exits after 30 minutes by default. Unsaved targets and paths are lost on exit. Active device connections, Isaac sessions, executions and nonempty sequences keep it alive. Press Ctrl+C to stop it explicitly.
+
+- Use `--idle-timeout 300` for a five-minute timeout.
+- Use `--idle-timeout 0 --no-browser` for a persistent service with background scans after the first connection. On its own, `--no-browser` only suppresses automatic browser launch.
+
+Avoid unconditional restarts with an idle timeout. Check for an existing instance if the port is busy.
+
 ## Optional sources
 
 Offline planning, the hardware connection and standard Isaac Lab simulation do not require a controller update archive. Hardware uses the controller already on the robot. The simulator uses the included PD and gripper models. External MoveP and MoveL previews require compatible libraries.
