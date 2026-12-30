@@ -56,6 +56,7 @@ class Scene:
 
     table_enabled: bool = True
     table_yaw: float = 0.0  # radians about base Z; edge is the normal distance from Base
+    retraction_mm: int | None = None  # DAM slide coordinate relative to full extension
 
     @property
     def table_center(self):
@@ -160,7 +161,7 @@ _model_lock = Lock()
 
 def model(
     xml, cameras, table_center, table_size, height, obstacles=(), include_table=True,
-    table_yaw=0.0, jaw_overlap_m=0.0, fixed_pairs=(),
+    table_yaw=0.0, jaw_overlap_m=0.0, fixed_pairs=(), retraction_mm=None,
 ):
     # The table-free model is shared by FK and the camera self-mask. Moving
     # the desk cannot change it, but fixtures are anchored to desk height.
@@ -175,7 +176,7 @@ def model(
     with _model_lock:
         return _compiled_model(
             xml, cameras, table_center, table_size, height, obstacles, include_table,
-            table_yaw, jaw_overlap_m, fixed_pairs,
+            table_yaw, jaw_overlap_m, fixed_pairs, retraction_mm,
         )
 
 
@@ -183,9 +184,14 @@ def model(
 @lru_cache(3)
 def _compiled_model(
     xml, cameras, table_center, table_size, height, obstacles, include_table,
-    table_yaw, jaw_overlap_m, fixed_pairs,
+    table_yaw, jaw_overlap_m, fixed_pairs, retraction_mm=None,
 ):
-    spec = mj.MjSpec.from_file(xml)
+    if retraction_mm is None:
+        spec = mj.MjSpec.from_file(xml)
+    else:
+        from .mobile_model import mobile_spec
+
+        spec = mobile_spec(Path(xml), retraction_mm)
     allow_closed_pads(spec)
     spec.meshdir = str(Path(xml).resolve().parent.parent / "meshes")
     box = mj.mjtGeom.mjGEOM_BOX
@@ -260,6 +266,7 @@ class World:
             scene.table_yaw,
             task.jaw_overlap_m if include_table and scene.table_enabled else 0.0,
             tuple((a, b) for a, b, _ in task.stationary_contacts),
+            scene.retraction_mm,
         )
         d = self.d = mj.MjData(m)
         ids = np.array([m.joint(n).qposadr[0] for n in PROTOCOL_JOINT_NAMES])

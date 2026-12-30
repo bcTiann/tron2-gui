@@ -6,6 +6,8 @@ Tron2 GUI continues [TRON2 Pose Studio](https://github.com/bcTiann/tron2-pose-st
 
 The application downloads the [LimX Dynamics DACH_TRON2A model](https://github.com/limxdynamics/tron2-robot-description/tree/9939c22e69d27653ec0ba8a505859a2903dd1a71/tron2a/DACH_TRON2A) at runtime, or reads a local copy provided by the operator. The distribution contains only checksum manifests for model assets. The model is separate from the software license. See the upstream [license](https://github.com/limxdynamics/tron2-robot-description/blob/9939c22e69d27653ec0ba8a505859a2903dd1a71/LICENSE), [notice](https://github.com/limxdynamics/tron2-robot-description/blob/9939c22e69d27653ec0ba8a505859a2903dd1a71/NOTICE) and [asset provenance](https://github.com/limxdynamics/tron2-robot-description/blob/9939c22e69d27653ec0ba8a505859a2903dd1a71/THIRD_PARTY_NOTICES.md).
 
+Mobile mode additionally downloads the [LimX Dynamics DAM_TRON2B model](https://github.com/limxdynamics/tron2-robot-description/tree/15f91105b135515c2a3d3f8d7863af6727ea70f9/tron2b/DAM_TRON2B) and [DACH_TRON2B arm model](https://github.com/limxdynamics/tron2-robot-description/tree/15f91105b135515c2a3d3f8d7863af6727ea70f9/tron2b/DACH_TRON2B) at runtime. The upstream [license](https://github.com/limxdynamics/tron2-robot-description/blob/15f91105b135515c2a3d3f8d7863af6727ea70f9/LICENSE) and model terms apply separately.
+
 ## Conventions
 
 The Prepare reference angles follow LimX tron2_env and tron2_openpi examples. The optional offset tool frames follow the approach convention used in the CaP-X Fast-RUA integration. Camera calibration measurements are supplied by the operator.

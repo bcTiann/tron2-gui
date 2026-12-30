@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "tron2-gui"
 version = "0.2.0"
-description = "Tron2 GUI for dual-arm planning, robot control, RGB-D and Isaac Lab"
+description = "Tron2 GUI for dual-arm planning, mobile chassis and lift control, RGB-D and Isaac Lab"
 authors = [{ name = "bcTiann" }]
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -44,4 +44,4 @@ tron2-classic = "tron2_pose_studio.cli:main"
 
 [tool.uv.build-backend]
 module-name = "tron2_pose_studio"
-source-include = ["tools/curobo/**", "integrations/**", "AGENTS.md", "CLAUDE.md", "docs/**", "tests/**", "uv.lock", ".python-version"]
+source-include = ["Tron2-GUI.command", "Tron2-Mobile.command", "tools/curobo/**", "integrations/**", "AGENTS.md", "CLAUDE.md", "docs/**", "tests/**", "uv.lock", ".python-version"]

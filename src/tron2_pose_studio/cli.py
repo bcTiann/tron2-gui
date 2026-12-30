@@ -1,4 +1,4 @@
-"""Tron2 GUI · Local DACH TRON2A workspace and teach pendant."""
+"""Tron2 GUI · Local TRON2 workspace and teach pendant."""
 
 import argparse
 import os
@@ -9,12 +9,13 @@ from pathlib import Path
 from threading import Event
 
 from . import assets
+from .robot import DEVICE, HOST, select_robot
 from .station import ISAAC_TASKS
 
 SIDES = ("left", "right")
 
 
-def load_visual_urdf(assembly: Path, vendor: Path, *, reach=False):
+def load_visual_urdf(assembly: Path, vendor: Path, *, reach=False, mobile=None):
     """Use measured joint frames, filling missing body meshes and fitting the OEM claws."""
     import xml.etree.ElementTree as ET
     from copy import deepcopy
@@ -26,7 +27,7 @@ def load_visual_urdf(assembly: Path, vendor: Path, *, reach=False):
         joints = tree.findall("joint")
         root = tree.find(f"joint[@name='{mount}']")
         if root is None:
-            raise ValueError(f"URDF 缺少夹爪安装关节 {mount}")
+            raise ValueError(f"URDF 缺少安装关节 {mount}")
         selected = {root}
         links = {root.find("child").attrib["link"]}
         for _ in joints:
@@ -45,6 +46,19 @@ def load_visual_urdf(assembly: Path, vendor: Path, *, reach=False):
     if world_to_base is not None:
         model.remove(world_to_base)
         model.remove(model.find("link[@name='world']"))
+    if mobile and assembly == vendor:
+        # DAM has the moving platform, B arms and a one-piece gripper. Keep
+        # the Studio articulated fingers on the matching wrist mount.
+        model = ET.parse(mobile / "urdf/robot.urdf").getroot()
+        for name in ("lift_platform_Joint", "grasper_L_Joint", "grasper_R_Joint"):
+            for part in branch(model, name):
+                model.remove(part)
+        for letter in "LR":
+            for part in branch(native, f"grasper_base_{letter}_Joint"):
+                model.append(deepcopy(part))
+    elif mobile and model.find("joint[@name='base_2_Joint']") is not None:
+        for part in branch(model, "base_2_Joint"):
+            model.remove(part)
     for side in SIDES if assembly != vendor else ():
         for part in branch(model, f"{side}_adapter_mount"):
             model.remove(part)
@@ -68,7 +82,9 @@ def load_visual_urdf(assembly: Path, vendor: Path, *, reach=False):
                 link.remove(visual)
                 continue
             local, fallback = assembly.parent / name, assets / name.name
-            if assembly != vendor and local.is_file():
+            if mobile and assembly == vendor and "DAM_TRON2B" in name.parts:
+                mesh.set("filename", str(mobile / "meshes" / name.name))
+            elif assembly != vendor and local.is_file():
                 mesh.set("filename", str(local))
             elif fallback.is_file():
                 mesh.set("filename", str(fallback))
@@ -88,7 +104,7 @@ def parse_options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
-        "--read-only", action="store_true", help="Read joint, TCP and gripper feedback only (default)"
+        "--read-only", action="store_true", help="Read feedback only, including chassis and lift with --mobile"
     )
     modes.add_argument("--enable-motion", action="store_true", help="Enable confirmed hardware motion")
     modes.add_argument("--offline", action="store_true", help="Inspect targets without an SDK connection")
@@ -119,9 +135,12 @@ def parse_options(argv=None):
     )
     parser.add_argument("--reach-cache", type=Path, default=Path("output/reach"))
     parser.add_argument("--port", type=int, default=8767, help="Local UI port")
+    parser.add_argument("--detect", action="store_true",
+                        help="Read the controller ID once via HTTP and choose A/B (defaults to read-only)")
+    parser.add_argument("--profiles", type=Path, help="Trusted local JSON settings keyed by full software ID")
     parser.add_argument("--robot-host", help="TRON2 controller IPv4 address or hostname")
     parser.add_argument("--robot-port", type=int, default=5000, help="Controller SDK WebSocket port")
-    parser.add_argument("--robot-id", help="Your controller's DACH_TRON2A_... accid")
+    parser.add_argument("--robot-id", help="Your controller's DACH_TRON2A_... or mobile DACH_TRON2B_... accid")
     parser.add_argument("--model-dir", type=Path, help="Existing verified DACH_TRON2A directory")
     parser.add_argument(
         "--calibration-root", type=Path, help="Directory containing sp_vision/configs calibration data"
@@ -138,18 +157,48 @@ def parse_options(argv=None):
     parser.add_argument(
         "--studio-sources",
         action="store_true",
-        help="Switchable sources. Starts disconnected, never contacts hardware on launch.",
+        help="Switchable sources. Starts disconnected. Only --detect queries controller info at launch.",
     )
+    parser.add_argument("--planner-exec", type=Path, help="Local offline MoveP / MoveL planner executable")
     parser.add_argument("--planner-host", help="Optional SSH host for offline MoveP / MoveL")
     parser.add_argument("--planner-root", help="Absolute RoboDojo root for the offline planner")
+    parser.add_argument("--mobile", action="store_true", help="Mobile dual-arm chassis and lift")
+    modes.add_argument("--enable-mobile", action="store_true",
+                       help="Enable High Level Dev chassis and lift controls only (arms remain read-only)")
     args = parser.parse_args(argv)
+    try:
+        select_robot(args)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.mobile and not args.fetch_model:
+        if not args.studio or args.isaac_host or args.reach_snapshot:
+            parser.error("Mobile mode uses Studio without Isaac or replay sources")
+        if args.enable_motion:
+            if not args.robot_host or not re.fullmatch(r"DACH_TRON2B_[A-Za-z0-9_-]+", args.robot_id or ""):
+                parser.error("Combined control needs --robot-host and the full DACH_TRON2B_... controller ID")
+            if args.model_dir:
+                parser.error("Use the pinned TRON2B model for combined control")
+            args.enable_mobile = True
+        args.studio_sources = True
+        if args.enable_mobile:
+            if not args.robot_host or not args.robot_id:
+                parser.error("--enable-mobile requires explicit --robot-host and --robot-id")
+            # Only explicit full control opts into the arm transport.
+            args.read_only = not args.enable_motion
+
     if not 0 <= args.idle_timeout <= 2_147_483_647:
         parser.error("--idle-timeout must be 0 to 2147483647 seconds")
-    if args.planner_host or args.planner_root:
-        if not (args.studio and args.planner_host and args.planner_root
-                and re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*", args.planner_host)
-                and args.planner_root.startswith("/")):
-            parser.error("Use --studio with --planner-host and absolute --planner-root together")
+    if args.planner_exec:
+        args.planner_exec = args.planner_exec.expanduser().resolve()
+        if (not args.studio or args.planner_host or args.planner_root or args.isaac_host
+                or not args.planner_exec.is_file() or not os.access(args.planner_exec, os.X_OK)):
+            parser.error("Use --studio with a local --planner-exec or an SSH planner, not both")
+    if (args.planner_host or args.planner_root) and not (
+        args.studio and args.planner_host and args.planner_root
+        and re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*", args.planner_host)
+        and args.planner_root.startswith("/")
+    ):
+        parser.error("Use --studio with --planner-host and absolute --planner-root together")
     if args.studio_sources:
         if not args.studio or args.rgbd_profile or args.rgbd_snapshot:
             parser.error("--studio-sources requires Tron2 GUI without a replay or live profile")
@@ -195,7 +244,7 @@ def parse_options(argv=None):
             (args.read_only or args.enable_motion) and args.robot_host and args.robot_id
         ):
             parser.error("--studio requires --offline or explicit mode, controller host and ID")
-        if args.enable_motion and not args.bundle:
+        if args.enable_motion and not (args.bundle or args.mobile):
             parser.error("Tron2 GUI motion requires matching local calibration")
         args.reach = True
     if (
@@ -233,12 +282,12 @@ def parse_options(argv=None):
         if sys.stdin.isatty():
             args.robot_host = args.robot_host or input("控制器 IP / Controller IP: ").strip()
             args.robot_id = args.robot_id or input("设备编号 / Controller accid (DACH_TRON2A_...): ").strip()
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", args.robot_host or ""):
+        if not HOST.fullmatch(args.robot_host or ""):
             parser.error("Provide --robot-host with the SDK controller's IP or hostname.")
-    if not (args.offline and args.robot_id == "offline") and not re.fullmatch(
-        r"DACH_TRON2A_[A-Za-z0-9_-]+", args.robot_id or ""
-    ):
-        parser.error("Provide --robot-id DACH_TRON2A_... matching this controller.")
+    if not (args.offline and args.robot_id == "offline"):
+        match = DEVICE.fullmatch(args.robot_id or "")
+        if not match or (match[1] == "B" and not args.mobile):
+            parser.error("Provide the exact controller ID for this workspace.")
     if bool(args.calibration_root) != bool(args.bundle):
         parser.error("Use --calibration-root and --bundle together.")
     if args.camera_host and (
@@ -256,8 +305,12 @@ def _model_files(args):
     from .calibration import Tron2Calibration
 
     directory = args.model_dir.expanduser() if args.model_dir else assets.CACHE
-    print(f"Verifying DACH_TRON2A model · {directory}", flush=True)
-    vendor, args.collision_xml = assets.full_model(directory, fetch=args.model_dir is None)
+    if getattr(args, "mobile", False) and not args.robot_id.startswith("DACH_TRON2A_"):
+        vendor, args.collision_xml = assets.mobile_arms()
+        print(f"Verified DACH_TRON2B arm model · {vendor.parent.parent}", flush=True)
+    else:
+        print(f"Verifying DACH_TRON2A model · {directory}", flush=True)
+        vendor, args.collision_xml = assets.full_model(directory, fetch=args.model_dir is None)
     assembly = vendor
     calibration = SimpleNamespace(base_link="base_Link", provenance={"urdf": {"path": str(vendor)}})
     camera = None
@@ -285,9 +338,9 @@ def models(args):
 def studio_main():
     """Launch the workspace offline unless the operator chooses an SDK mode."""
     argv = sys.argv[1:]
-    if not any(flag in argv for flag in ("--fetch-model", "--reach", "--studio")):
+    if not any(flag in argv for flag in ("--fetch-model", "--studio")):
         argv = ["--studio", *argv]
-    if not any(flag in argv for flag in ("--fetch-model", "--offline", "--read-only", "--enable-motion")):
+    if not any(flag in argv for flag in ("--fetch-model", "--offline", "--read-only", "--enable-motion", "--enable-mobile", "--detect")):
         argv = ["--offline", *argv]
     return main(argv)
 
@@ -295,7 +348,13 @@ def studio_main():
 def main(argv=None):
     args = parse_options(argv)
     try:
+        if getattr(args, "mobile", False):
+            args.mount_dir = assets.mobile_model()
+            print(f"Verified DAM_TRON2B model · {args.mount_dir}", flush=True)
+
         if args.fetch_model:
+            if args.mobile:
+                assets.mobile_arms()
             assets.full_model(assets.CACHE, fetch=True)
             print(f"Verified {assets.CACHE}")
             return
@@ -303,11 +362,22 @@ def main(argv=None):
     except (ValueError, OSError, ImportError, KeyError) as exc:
         raise SystemExit(f"TRON2 setup failed: {exc}") from exc
 
-    import viser
+    if not args.studio:
+        import viser
 
-    server = viser.ViserServer(
-        host="127.0.0.1", port=args.port, label="Tron2 GUI" if args.studio else "Tron2 GUI · Classic"
-    )
+        server = viser.ViserServer(host="127.0.0.1", port=args.port, label="Tron2 GUI · Classic")
+        try:
+            return run_workspace(args, server, calibration, assembly, vendor, camera)
+        finally:
+            server.stop()
+
+    from .station.boot import workspace_server
+
+    with workspace_server(args.port) as server:
+        run_workspace(args, server, calibration, assembly, vendor)
+
+
+def run_workspace(args, server, calibration, assembly, vendor, camera=None):
     studio = None
     wake = Event()
     stopping = False
@@ -322,6 +392,8 @@ def main(argv=None):
     def announce():
         url = f"http://127.0.0.1:{server.get_port()}/"
         mode = "OFFLINE" if args.offline else "READ ONLY" if args.read_only else "HARDWARE CONTROL"
+        if args.enable_mobile:
+            mode = "ARMS + CHASSIS + LIFT CONTROL" if args.enable_motion else "CHASSIS + LIFT CONTROL · ARMS READ ONLY"
         print(f"{args.robot_id} · {mode} · {url}", flush=True)
         if not args.no_browser:
             import webbrowser
@@ -335,17 +407,16 @@ def main(argv=None):
             signal.signal(sig, stop)
         # Explicit standalone Isaac launches are jobs, even with no browser.
         lazy = args.studio and (args.studio_sources or not args.isaac_host)
-        if args.studio:
-            import mujoco as mj
+        import mujoco as mj
 
-            # Limit the extra mesh compiler cache in this CLI process only.
-            cache = mj.mj_getCache()
-            mj.mj_setCacheCapacity(cache, min(mj.mj_getCacheCapacity(cache), 64 * 1024**2))
+        # Limit the extra mesh compiler cache in this CLI process only.
+        cache = mj.mj_getCache()
+        mj.mj_setCacheCapacity(cache, min(mj.mj_getCacheCapacity(cache), 64 * 1024**2))
         if lazy:
             from .station.scene import Viewport
 
             server.scene.set_up_direction("+z")
-            Viewport.camera(server.initial_camera, "home", None)
+            Viewport.camera(server.initial_camera, "mobile" if args.mobile else "home", None)
             server.on_client_connect(lambda client: wake.set())
             if args.idle_timeout:
                 print(
@@ -356,7 +427,9 @@ def main(argv=None):
             if not wake.wait(args.idle_timeout or None) or stopping:
                 return
         try:
-            urdf = load_visual_urdf(assembly, vendor, reach=args.reach)
+            urdf = load_visual_urdf(
+                assembly, vendor, reach=args.reach, mobile=getattr(args, "mount_dir", None)
+            )
         except (ValueError, OSError, ImportError, KeyError) as exc:
             raise SystemExit(f"TRON2 setup failed: {exc}") from exc
         if stopping:
@@ -376,12 +449,9 @@ def main(argv=None):
             announce()
         studio.stop.wait()
     finally:
-        try:
-            if studio is not None:
-                studio.close()
-        finally:
-            server.stop()
+        if studio is not None:
+            studio.close()
 
 
 if __name__ == "__main__":
-    main()
+    studio_main()

@@ -6,13 +6,13 @@ import signal
 import sys
 import threading
 import time
-import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
+from ..robot import controller_info
 from ..cli import models, parse_options
 from ..client import Tron2OfficialClient
 from ..reach.world import Scene
@@ -145,13 +145,6 @@ def preflight(client):
     sample = frame(client)
     require(sample.identified, "Unknown device")
     return sample
-
-
-def controller_info(args):
-    # High Level Dev remains active even when the arms are in ST_HOLDING.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(f"http://{args.robot_host}:8888/get_robot_info", timeout=2) as r:
-        return json.load(r)
 
 
 def check_unlocked(args):

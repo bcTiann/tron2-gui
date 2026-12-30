@@ -1,4 +1,4 @@
-"""One-arm LimX 2.8.7 pose planning. The SSH peer has no robot transport."""
+"""Offline LimX 2.8.7 pose planning via a local executable or SSH."""
 import logging
 import os
 import select
@@ -39,11 +39,14 @@ ERRORS = {
 
 
 class Planner:
-    """Keep a warm 2.8.7 planner for one native method. Retire a cancelled query with its pipe."""
-    def __init__(self, host, root):
-        script = root.rstrip("/") + "/env/robot_manager/tron2_arm/movep.sh"
-        self.cmd = ["ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=8", host,
-                    "exec bash " + shlex.quote(script)]
+    """Keep a warm 2.8.7 planner. Retire a cancelled query with its pipe."""
+    def __init__(self, host=None, root=None, *, executable=None):
+        if executable:
+            self.cmd = [os.fspath(executable)]
+        else:
+            script = root.rstrip("/") + "/env/robot_manager/tron2_arm/movep.sh"
+            self.cmd = ["ssh", "-T", "-oBatchMode=yes", "-oConnectTimeout=8", host,
+                        "exec bash " + shlex.quote(script)]
         self.lock = threading.Lock()
         self.proc = None
         self.cache = OrderedDict()
@@ -113,10 +116,13 @@ class Planner:
             self.close()
             raise
 
+    @staticmethod
+    def _tcp(task, cm):
+        return tuple(map(float, [*(task.target(cm) - task.shift), *quat(task.goal)]))
+
     def solve(self, task, cm, percent, cancel, method="MoveP"):
         result = dict(empty_result(), source=method, scores=[], status="movep_offline")
-        xyz = task.target(cm)
-        tcp = tuple(map(float, [*(xyz - task.shift), *quat(task.goal)]))
+        tcp = self._tcp(task, cm)
         q = task.scene.start[:14]
         # 1 s at 100%, 2 s at Tron2 GUI's default 50%. Quantize to complete 300 Hz ticks.
         seconds = np.ceil(30000 / percent) / 300
@@ -136,6 +142,38 @@ class Planner:
         if (not np.isfinite(rows).all() or not np.allclose(rows[0], q, rtol=0, atol=1e-8)
                 or not np.allclose(rows[:, other], q[other], rtol=0, atol=1e-8)):
             return result
+        return self._result(result, path, tcp, percent, method)
+
+    def solve_pair(self, tasks, percent, cancel, method):
+        """Preview both arms from the same frame. Execution uses one SDK group-2 request."""
+        (left, _), (right, _) = tasks
+        if (left.side, right.side) != ("left", "right") or left.scene is not right.scene:
+            raise ValueError("Expected both arms in the same scene")
+        results = []
+        for task, cm in tasks:
+            result = self.solve(task, cm, percent, cancel, method)
+            if result["status"] not in ("ok", "movep_same"):
+                return result
+            results.append(result)
+        lengths = {len(r["trace"]) for r in results if r["status"] == "ok"}
+        if not lengths:
+            return results[0]
+        if len(lengths) != 1:
+            return dict(empty_result(), source=method, scores=[], status="review_failed")
+        n = lengths.pop()
+        paths, poses = [], []
+        for (task, cm), result in zip(tasks, results, strict=True):
+            if result["status"] == "ok":
+                paths.append(result["trace"])
+                poses.extend(result["route"].tcp)
+            else:
+                paths.append(np.tile(task.scene.start[SLICES[task.side]], (n, 1)))
+                poses.extend(self._tcp(task, cm))
+        return self._result(dict(empty_result(), source=method, scores=[]),
+                            np.column_stack(paths), tuple(poses), percent, method)
+
+    @staticmethod
+    def _result(result, path, tcp, percent, method):
         # Preserve the actual samples. Interpolate only for the playback cursor and chart.
         duration = (len(path) - 1) / 300
         base = duration * percent / 100

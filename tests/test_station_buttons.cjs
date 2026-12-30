@@ -9,6 +9,7 @@ const scope = {};
 for (const [start, end] of [
   ["const bi =", "const button ="],
   ["const setBi =", "const toast ="],
+  ["const limxName =", "let targetMode"],
   ["function drawRunButton(", "let pendingRun"],
 ]) vm.runInNewContext(source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start))), scope);
 
@@ -140,5 +141,16 @@ test("body separation confirmation shows selected travel for a single arm and pa
     assert.match(details.innerHTML, /ServoJ/);
     assert.match(details.innerHTML, side === "both" ? /Both arms/ : /Right arm/);
     assert.match(btn.innerHTML, /Confirm execution/);
+  }
+});
+
+test("MoveP and MoveL stay visible during mobile feedback", () => {
+  const run = {dataset: {}, matches: () => true, setAttribute() {}};
+  for (const method of ["MoveP", "MoveL"]) {
+    const s = {planner: method.toLowerCase(), dual: true};
+    const io = {real: true, status: "live", available: true};
+    scope.drawRunButton(run, s, io, false, false, false);
+    assert.match(run.title, new RegExp(method));
+    assert.equal(run.disabled, false);
   }
 });

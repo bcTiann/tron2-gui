@@ -13,7 +13,7 @@ import numpy as np
 from ..presets import Pose
 from ..reach.limits import CURRENT, planning_start
 from ..reach.world import SLICES, World
-from .link import AGE, CLAW, JOINT, near
+from .link import AGE, CLAW, JOINT, feedback_ready, near
 from .timing import CHECK_STEP
 
 logger = logging.getLogger(__name__)
@@ -76,11 +76,12 @@ def review(task, cm, route, pose, pair=None):
         return "mismatch"
     if task.limits != CURRENT or not near(start, Pose(task.scene.start, task.scene.openings)):
         return "mismatch"
-    if not pair and getattr(route, "mode", None) in ("MoveP", "MoveL"):
+    if getattr(route, "mode", None) in ("MoveP", "MoveL"):
         # Native pose commands use the controller's own geometric acceptance.
-        if not 0 < route.duration <= 600 or route.vertices.shape[1] != 7:
+        size = 14 if pair else 7
+        if not 0 < route.duration <= 600 or route.vertices.shape != (2, size) or len(route.tcp) != size:
             return "unsupported"
-        expected = task.scene.start[SLICES[task.side]]
+        expected = task.scene.start[:14] if pair else task.scene.start[SLICES[task.side]]
         return "checked" if np.allclose(route.vertices[0], expected, rtol=0, atol=1e-8) else "mismatch"
     actual = replace(task, scene=replace(task.scene, start=pose.q, openings=pose.claws))
     if pair:
@@ -193,7 +194,7 @@ class Diagnostics:
     def request(self, station):
         link = station.link
         f = link.latest
-        if link.demo or not link.owner or not f or not f.verified or not f.fresh() or not link.stable:
+        if link.demo or not link.owner or not feedback_ready(link):
             return
         if (
             station.teach
@@ -270,7 +271,7 @@ class Diagnostics:
             status = "stale"
         elif not data["start_usable"]:
             status = "limits"
-        elif not link.stable:
+        elif not feedback_ready(link):
             status = "moving"
         elif (
             station.teach
@@ -289,7 +290,9 @@ class Diagnostics:
             or not near(self.context[2], f.pose)
         ):
             status = "checking"
-        elif not data["calibration_loaded"]:
+        elif not data["calibration_loaded"] and not (
+            getattr(link.args, "mobile", False) is True and station.scene.retraction_mm is not None
+        ):
             status = "calibration"
         else:
             status = self.check or "checking"

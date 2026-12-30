@@ -14,7 +14,7 @@ from ..presets import Pose
 from ..reach.limits import CURRENT, planning_start
 from ..reach.world import SLICES, Task, World
 from .dual import PairWorld
-from .link import near
+from .link import feedback_ready, near
 from .quick_poses import GOALS, checked_preset, prepare_preset, preset_plan
 from .timing import CHECK_STEP, parameterize
 from .trial import TrialClient, check_unlocked, controller_info, preflight, run_stream
@@ -162,16 +162,25 @@ class PathJob:
             result="blocked",
             motion_attempts=0,
         )
-        client = TrialClient(args.robot_host, args.robot_port, args.robot_id, timeout_sec=2)
+        mobile = getattr(args, "mobile", False) is True
+        client_type = MobileTrialClient if mobile else TrialClient
+        client = client_type(args.robot_host, args.robot_port, args.robot_id, timeout_sec=2)
         try:
             require(not self.cancel.is_set(), "Cancelled")
             client.connect()
             client.ready(True)
+            if mobile:
+                require(not self.release and self.method != "Home", "No automatic mode change in mobile control")
+                info = controller_info(args)
+                require(info.get("working_mode") == "developer_mode" and info.get("working_mode_valid") is True,
+                        "High Level Dev required")
             self.start_controller(client, args)
             if self.method == "Home":
                 self.home(client, args)
                 return
             measured = preflight(client)
+            if mobile and self.plan.get("schema") not in ("tron2.joints.v1", "tron2.quick.v1"):
+                client.check_cartesian(self.scene, measured.pose, self.plan.get("side", "both"))
             if self.method in ("MoveJ", "MoveP", "MoveL"):
                 self.move(client, measured.pose)
                 return
@@ -217,6 +226,35 @@ def controller_state(args):
     return str(info.get("robot_state") or "unknown")
 
 
+class MobileTrialClient(TrialClient):
+    """The dual-arm transport, with a TCP check on the B model."""
+
+    def request(self, title, data=None, timeout_sec=None):
+        reply = super().request(title, data, timeout_sec)
+        require(reply.get("accid") == self.accid, "Missing or mismatched controller ID")
+        return reply
+
+    def _send_request(self, title, data, guid):
+        from ..client import Tron2OfficialClient
+
+        if title == "request_get_move_pose" and data == {}:
+            return Tron2OfficialClient._send_request(self, title, data, guid)
+        return super()._send_request(title, data, guid)
+
+    def check_cartesian(self, scene, pose, side):
+        from scipy.spatial.transform import Rotation
+
+        tcp = self.get_move_pose()
+        for arm in SLICES if side == "both" else (side,):
+            world = World(Task(scene, arm, offset=0, limits=CURRENT), include_table=False)
+            pos, rot = world.fk(pose.q[SLICES[arm]])
+            measured = Rotation.from_quat(getattr(tcp, arm + "_quat"), scalar_first=True)
+            distance = np.linalg.norm(pos - getattr(tcp, arm + "_pos"))
+            angle = (Rotation.from_matrix(rot).inv() * measured).magnitude()
+            require(distance < 0.02 and angle < np.deg2rad(10),
+                    f"{arm} TCP mismatch ({distance*1000:.0f} mm, {np.rad2deg(angle):.1f} deg). Check tool and feedback.")
+
+
 class WebMotion:
     def __init__(self):
         self.review = self.job = self.pending = None
@@ -254,6 +292,11 @@ class WebMotion:
 
     def available(self, s):
         link = s.link
+        if getattr(link.args, "mobile", False) is True:
+            control = link.mobile_control
+            if (not control or self.controller != "ST_DEVED" or len(s.peers) != 1
+                    or not control.arm_ready()):
+                return False
         return bool(
             link.args.enable_motion
             and not link.demo
@@ -268,17 +311,16 @@ class WebMotion:
         )
 
     def can_home(self, s):
-        return self.controller in ("ST_DEVED", "ST_HOLDING") and self.available(s) and not self.pending
+        return (getattr(s.link.args, "mobile", False) is not True
+                and self.controller in ("ST_DEVED", "ST_HOLDING") and self.available(s) and not self.pending)
 
     def live_start(self, s):
         """Presets and explicit joints use the robot, independently of the IK workspace start."""
-        f = s.link.latest
         return bool(
-            f
-            and f.verified
-            and f.fresh()
-            and s.link.stable
-            and s.link.args.bundle
+            feedback_ready(s.link)
+            and (s.link.args.bundle or (
+                getattr(s.link.args, "mobile", False) is True and s.scene.retraction_mm is not None
+            ))
             and not (s.editors or s.inspector is not None or s.program.preview or s.vision.inspect)
         )
 
@@ -342,17 +384,25 @@ class WebMotion:
         self.review = (s.revision, s.route, details, plan)
         s.playing = False
 
+    @staticmethod
+    def preset_context(s):
+        # Mobile presets start from measured joints and have a fixed target. Editor
+        # revisions do not change that path. PathJob checks the real start at dispatch.
+        if getattr(s.link.args, "mobile", False) is True:
+            return replace(s.scene, start=(), openings=())
+        return s.revision
+
     def planned(self, s, future):
         if not self.pending or self.pending[0] is not future:
             return
-        _, rev, percent, _ = self.pending
+        _, context, percent, _ = self.pending
         self.pending = None
         self.phase = "idle"
         try:
             plan, details = future.result()
-            require(
-                rev == s.revision and percent == s.percent and self.can_preset(s), "Start or settings changed"
-            )
+            require(percent == s.percent, "预设速度已改变 / Preset speed changed")
+            require(context == self.preset_context(s), "场景或起点已更新 / Scene or start updated")
+            require(self.can_preset(s), "预设暂不可用，请检查连接和控制模式 / Check connection and control mode")
             self.offer(s, details, plan)
         except Exception as exc:  # noqa: BLE001 - surface planner and collision failures
             self.phase = "stopped"
@@ -391,7 +441,7 @@ class WebMotion:
                 not getattr(link.args, "presets_without_table", False),
             )
             self.phase = "planning"
-            self.pending = (future, s.revision, s.percent, cancel)
+            self.pending = (future, self.preset_context(s), s.percent, cancel)
             future.add_done_callback(lambda f: s.post("presetPlanned", f))
             return
         if action == "joints":
@@ -423,6 +473,14 @@ class WebMotion:
             task, _ = s.task()
             if s.dual:
                 require(s.route.vertices.shape[1] == 14, "Expected paired trajectory")
+                if s.route.mode in POSE_METHODS.values():
+                    require(getattr(link.args, "mobile", False) is True and len(s.route.tcp) == 14,
+                            "Expected a mobile dual-arm pose")
+                    plan = dict(schema=f"tron2.{s.route.mode.lower()}.v1", side="both", q=list(s.scene.start),
+                                tcp=list(s.route.tcp), waypoints=s.route.vertices.tolist())
+                    self.offer(s, {"side": "both", "seconds": float(s.route.duration),
+                                   "percent": s.route.percent}, plan)
+                    return
                 plan = {
                     "schema": "tron2.pair.v1",
                     "jaw_overlap_m": getattr(task, "jaw_overlap_m", 0.0),

@@ -19,7 +19,9 @@ log = logging.getLogger(__name__)
 
 
 def enabled(task):
-    return bool(os.getenv("TRON2_CUROBO_HOST")) and task.limits == CURRENT
+    # The remote protocol has no mobile base geometry or lift extension.
+    return (bool(os.getenv("TRON2_CUROBO_HOST")) and task.limits == CURRENT
+            and task.scene.retraction_mm is None)
 
 
 def endpoint_id(task):

@@ -1,0 +1,67 @@
+#studio #platformPanel {
+  position: absolute;
+  pointer-events: auto;
+  top: calc(var(--bar) + 136px);
+  left: 16px;
+  width: min(274px, 94vw);
+  max-height: calc(100dvh - var(--bar) - 222px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 2;
+  padding: 11px 15px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--glass);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  color: var(--dim);
+  scrollbar-width: thin;
+}
+#studio #platformPanel :is(b, output) { color: var(--fg); font-size: 14px }
+#studio #platformPanel small { display:inline; margin-left: 3px; font-weight: 500 }
+#studio #platformPanel button { background:var(--box); font-size:12px; min-height:29px }
+#studio #platformPanel button:is(.active,.held), #studio #platformPanel button:hover:not(:disabled) {
+  background:var(--on); color:var(--accent); border-color:var(--accent)
+}
+#studio #platformPanel .pfGroup { margin-top:11px; padding-top:11px; border-top:1px solid var(--line) }
+#studio #platformPanel .pfRow { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:26px }
+#studio #platformPanel #pfClose { font-size:18px; padding:0 3px; background:none }
+#studio #platformPanel #pfAccess { color:var(--accent) }
+#studio #platformPanel :is(.lit,#pfMessage) { color:var(--gold); overflow-wrap:anywhere }
+#studio #platformPanel .pfStats, #studio #platformPanel .pfVector { display:flex; gap:8px; margin:8px 0 }
+#studio #platformPanel .pfStats div { flex:1; border-left:2px solid var(--line); padding-left:9px }
+#studio #platformPanel .pfStats output { display:block; font-size:18px; margin-top:1px }
+#studio #platformPanel #pfScale { width:100px; accent-color:var(--accent); padding:0; cursor:pointer }
+#studio #platformPanel #pfRatio { width:38px; text-align:right; font-size:12px; color:var(--accent) }
+#studio #pfPad { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin:6px 0 }
+#studio #platformPanel #pfPad button, #studio #platformPanel #pfCustom { touch-action:none; user-select:none; -webkit-touch-callout:none }
+#studio #platformPanel #pfPad button { padding:5px 0; gap:5px; min-height:35px }
+#studio #pfPad i { font:19px/1 system-ui; color:var(--accent) }
+#studio #pfPad [data-dir="4"] i { color:#ff876c; font-size:13px }
+#studio #platformPanel p { margin:6px 0 0; font-size:11px; line-height:1.5 }
+#studio #platformPanel summary { margin-top:7px; cursor:pointer; color:var(--fg) }
+#studio #platformPanel .pfTrack { height:4px; background:var(--line); border-radius:2px; margin:6px 0 12px; overflow:hidden }
+#studio #platformPanel .pfTrack div { height:100%; background:var(--accent); width:0 }
+#studio #platformPanel #pfKinds { display:flex; gap:6px }
+#studio #platformPanel #pfKinds button, #studio #platformPanel .pfVector label { flex:1; min-width:0 }
+#studio #platformPanel input[type=number] {
+  width:100%; margin-top:4px; padding:6px 8px; border:1px solid var(--line);
+  border-radius:6px; background:var(--bg); color:var(--fg); font:inherit;
+}
+#studio #platformPanel :is(#pfSend,#pfCustom) { width:100%; color:var(--accent); border-color:var(--line); white-space:normal; overflow-wrap:anywhere }
+#studio #platformPanel #pfSend.review { color:var(--gold); border-color:var(--gold) }
+#studio #platformPanel #pfSend.review + p { color:var(--gold) }
+@media(max-width:1050px) { #studio #platformTab { position:fixed; left:14px; top:calc(var(--bar) + 9px); background:var(--panel); border-color:var(--line) } }
+@media (max-height:940px) {
+  #studio #platformPanel { padding:6px 12px 9px }
+  #studio #platformPanel .pfGroup { margin-top:7px; padding-top:6px }
+  #studio #platformPanel .pfStats, #studio #platformPanel .pfVector { margin:5px 0 }
+  #studio #platformPanel #pfPad button { min-height:30px; padding:2px 0 }
+  #studio #platformPanel .pfRow { min-height:23px }
+  #studio #platformPanel .pfTrack { margin:4px 0 7px }
+  #studio #platformPanel p { margin-top:4px }
+}
+@media (max-height:880px) and (min-width:1051px) {
+  #studio:has(#platformPanel:not([hidden])) #closeViews { top:82px; left:302px }
+  #studio #platformPanel { top:calc(var(--bar) + 82px); max-height:calc(100dvh - var(--bar) - 166px) }
+}

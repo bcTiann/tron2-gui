@@ -1,7 +1,8 @@
 """One explicit session per operator. No transport is opened by starting Tron2 GUI."""
 
-from dataclasses import dataclass, replace
 import logging
+from collections import deque
+from dataclasses import dataclass, replace
 from math import isfinite
 from threading import Event, Lock, Thread
 from time import monotonic
@@ -14,6 +15,7 @@ from ..presets import Pose
 from ..reach.feedback import sample_pair
 from ..reach.limits import CURRENT
 from ..reach.world import SLICES, Task, World
+from .mobile import BASE, DRIVE, LIFT, POSITION, VELOCITY, MobileControl, Telemetry
 
 HOLD = 1.5
 AGE = 0.55
@@ -37,6 +39,24 @@ class Monitor(Tron2OfficialClient):
         super()._send_request(title, data, guid)
 
 
+class MobileMonitor(Monitor):
+    """Do not broaden the allowlist for fixed robots or motion sessions."""
+
+    def _send_request(self, title, data, guid):
+        if title in (BASE, LIFT) and data in (None, {}):
+            return Tron2OfficialClient._send_request(self, title, data, guid)
+        return super()._send_request(title, data, guid)
+
+
+class MobileClient(MobileMonitor):
+    """Only the official mobile requests. No arm, gripper, mode or power commands."""
+
+    def _send_request(self, title, data, guid):
+        if title in (DRIVE, POSITION, VELOCITY):
+            return Tron2OfficialClient._send_request(self, title, data, guid)
+        return super()._send_request(title, data, guid)
+
+
 class AuxiliaryClient(Monitor):
     """The combined station delegates only explicit head and claw events to this socket."""
 
@@ -44,6 +64,10 @@ class AuxiliaryClient(Monitor):
         if title in ("request_moveh", "request_set_limx_2fclaw_cmd"):
             return Tron2OfficialClient._send_request(self, title, data, guid)
         return super()._send_request(title, data, guid)
+
+
+class CombinedClient(MobileClient, AuxiliaryClient):
+    """Platform and auxiliary commands only. PathJob owns the arm transport."""
 
 
 class Rehearsal:
@@ -100,6 +124,7 @@ class Frame:
     velocity_reported: bool = False
     axes_named: bool = False
     dq_rad_s: tuple | None = None
+    mobile: dict | None = None
 
     @property
     def verified(self):
@@ -109,12 +134,13 @@ class Frame:
         return monotonic() - self.when < AGE and abs(self.stamps[0] - self.stamps[1]) <= AGE
 
     def still(self, prior):
+        return self.same_pose(prior) and self.slow and prior.slow
+
+    def same_pose(self, prior):
         return (
             prior is not None
             and self.identified
             and prior.identified
-            and self.slow
-            and prior.slow
             and self.fresh()
             and prior.fresh()
             and self.version == prior.version
@@ -125,6 +151,62 @@ class Frame:
 
 def near(a, b):
     return np.max(abs(np.subtract(a.q, b.q))) <= TOL and a.claws == b.claws
+
+
+def feedback_ready(link):
+    """Mobile velocity jitter is diagnostic only. Verify identity and freshness on every use."""
+    f = link.latest
+    return bool(f and f.verified and f.fresh() and (
+        getattr(getattr(link, "args", None), "mobile", False) is True or link.stable
+    ))
+
+
+class MobileStillness:
+    """Cross-check oscillating mobile SDK velocities against measured encoder travel."""
+
+    WINDOW_S = 0.4
+    MIN_SPAN_S = 0.25
+    QUIET_RANGE_RAD = 0.0005
+    MAX_RIPPLE_RAD_S = 0.10
+
+    def __init__(self):
+        self.samples = deque(maxlen=32)
+
+    def update(self, current, prior):
+        rows = self.samples
+        if not current.verified or not current.same_pose(prior):
+            rows.clear()
+            return False
+        if current.dq_rad_s is None or prior.dq_rad_s is None:
+            rows.clear()
+            return current.slow and prior.slow
+
+        # Never smooth a position change, a gap or a large velocity excursion.
+        dt = current.stamps[0] - prior.stamps[0]
+        travel = np.max(np.abs(np.subtract(current.pose.q, prior.pose.q)))
+        if dt > self.WINDOW_S or travel >= dt * SLOW_RAD_S:
+            rows.clear()
+            return False
+        if not rows:
+            rows.append(prior)
+        rows.append(current)
+        while current.stamps[0] - rows[0].stamps[0] > self.WINDOW_S:
+            rows.popleft()
+        # Qualify the window once, including after an actual position step.
+        # A few consecutive zero readings also occur in a noisy stream.
+        if len(rows) < 4 or current.stamps[0] - rows[0].stamps[0] < self.MIN_SPAN_S:
+            return False
+        if all(f.slow for f in rows):
+            return True
+        # Each fast axis must independently reverse sign and stay within a
+        # narrow encoder band. A sustained speed on any other axis still vetoes.
+        speed = np.array([f.dq_rad_s for f in rows])
+        peak = np.max(np.abs(speed), axis=0)
+        if np.any(peak >= self.MAX_RIPPLE_RAD_S):
+            return False
+        spread = np.ptp([f.pose.q for f in rows], axis=0)
+        ripple = (speed.min(axis=0) < 0) & (speed.max(axis=0) > 0) & (spread <= self.QUIET_RANGE_RAD)
+        return bool(np.all((peak < SLOW_RAD_S) | ripple))
 
 
 def frame(client):
@@ -196,8 +278,9 @@ class Link:
         self.args = args
         self.post = post
         self.present = present
+        self.mobile_control = None
         self.demo = args.offline
-        self.capable = self.demo or args.enable_motion
+        self.capable = self.demo or (args.enable_motion and not getattr(args, "mobile", False))
         self.owner = None
         self.epoch = 0
         self.stop = Event()
@@ -226,6 +309,10 @@ class Link:
             serial = self.axes_serial
         error = ""
         try:
+            if isinstance(client, CombinedClient):
+                control = self.mobile_control
+                if not control or not control.arm_ready():
+                    raise RuntimeError("Controller unavailable or platform command in progress")
             if "0" in axes or "1" in axes:
                 head = np.asarray(pose.q[14:]).copy()
                 for i in range(2):
@@ -257,6 +344,9 @@ class Link:
 
     def close(self, reason="idle"):
         self.stop.set()
+        if self.mobile_control:
+            self.mobile_control.cancel_input()
+            self.mobile_control = None
         with self.axes_lock:
             self.axes.clear()
         if self.web_job:
@@ -268,24 +358,47 @@ class Link:
         self.control = self.stable = self.busy = False
 
     def run(self, epoch, stop, scene):
-        client = None
+        client = worker = telemetry = sender = mobile_stop = None
+
+        def end_mobile():
+            if mobile_stop is not None:
+                mobile_stop.set()
+                if sender:
+                    sender.join(timeout=0.55)
+                if worker:
+                    worker.join(timeout=1.0)
+                if self.epoch == epoch:
+                    self.mobile_control = None
+
         try:
             if self.demo:
                 client = Rehearsal(Pose(scene.start, scene.openings))
             else:
                 cls = Tron2OfficialClient if self.capable else Monitor
-                if getattr(self.args, "studio_sources", False) and self.args.enable_motion:
+                if getattr(self.args, "mobile", False):
+                    cls = MobileClient if self.args.enable_mobile else MobileMonitor
+                    if self.args.enable_motion:
+                        if not self.args.enable_mobile or not self.args.robot_id.startswith("DACH_TRON2B_"):
+                            raise RuntimeError("Combined control needs a mobile B session")
+                        cls = CombinedClient
+                elif getattr(self.args, "studio_sources", False) and self.args.enable_motion:
                     cls = AuxiliaryClient
                 client = cls(self.args.robot_host, self.args.robot_port, self.args.robot_id, timeout_sec=2.0)
             client.connect()
             client.wait_controller_version()
             previous = None
+            mobile_stillness = MobileStillness() if isinstance(client, MobileMonitor) else None
             last_update = [monotonic(), monotonic()]
             waiting = None
             while not stop.is_set():
                 job = self.web_job
                 if job and epoch == self.epoch and self.args.enable_motion and not self.capable:
-                    # A single transport owns the robot. No concurrent gripper queries.
+                    # The existing arm job takes exclusive ownership of the SDK connection.
+                    if mobile_stop is not None:
+                        if not self.mobile_control or not self.mobile_control.arm_ready():
+                            job.cancel.set()
+                        end_mobile()
+                        worker = sender = telemetry = mobile_stop = None
                     client.close()
                     if stop.is_set():
                         return
@@ -304,6 +417,27 @@ class Link:
                     previous = None
                     last_update = [monotonic(), monotonic()]
                 current = frame(client)
+                if isinstance(client, MobileMonitor):
+                    if not current.identified:
+                        raise ValueError("No confirmed robot ID")
+                    if worker is None and not stop.is_set():
+                        telemetry = Telemetry()
+                        mobile_stop = Event()
+                        worker = Thread(target=telemetry.run, args=(client, mobile_stop), daemon=True)
+                        worker.start()
+                        if isinstance(client, MobileClient):
+                            def present():
+                                f = self.latest
+                                return (not stop.is_set() and self.epoch == epoch and self.owner is not None
+                                        and self.present(self.owner) and f is not None
+                                        and f.verified and f.fresh())
+
+                            control = MobileControl(self.args, telemetry, present, mobile_stop)
+                            self.mobile_control = control
+                            sender = Thread(target=control.run, args=(client,), name="mobile", daemon=True)
+                            sender.start()
+                    if telemetry:
+                        current = replace(current, mobile=telemetry.snapshot())
                 if previous and any(b < a for a, b in zip(previous.stamps, current.stamps, strict=True)):
                     raise ValueError("Clock rollback")
                 for i in range(2):
@@ -311,7 +445,10 @@ class Link:
                         last_update[i] = current.received
                 if current.received - min(last_update) > 1.0:
                     raise TimeoutError
-                still = current.still(previous)
+                still = (
+                    mobile_stillness.update(current, previous)
+                    if mobile_stillness is not None else current.still(previous)
+                )
                 self.post("feedback", (epoch, current, still))
                 previous = current
                 if not self.capable:
@@ -373,6 +510,7 @@ class Link:
                 logging.getLogger(__name__).exception("Tron2 GUI feedback stopped")
                 self.post("fault", epoch)
         finally:
+            end_mobile()
             if client:
                 client.close()
 

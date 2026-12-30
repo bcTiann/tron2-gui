@@ -332,26 +332,30 @@ class Tron2OfficialClient:
             raise Tron2MotionRejection("Gripper", data)
         return data
 
-    def move_p(self, side, tcp, duration_sec):
-        """A single absolute SDK TCP in base_Link, metres followed by wxyz."""
+    @staticmethod
+    def _pose_group(side, tcp):
+        """SDK TCPs use metres and wxyz, left then right for dual-arm commands."""
+        group = {"left": 0, "right": 1, "both": 2}.get(side)
         pos = list(map(float, tcp))
-        if side not in ("left", "right") or len(pos) != 7 or not all(map(math.isfinite, pos)):
-            raise ValueError("Invalid MoveP pose")
+        if group is None or len(pos) != (14 if group == 2 else 7) or not all(map(math.isfinite, pos)):
+            raise ValueError("Invalid TCP pose or target group")
+        return group, pos
+
+    def move_p(self, side, tcp, duration_sec):
+        group, pos = Tron2OfficialClient._pose_group(side, tcp)
         if not math.isfinite(duration_sec) or duration_sec <= 0:
             raise ValueError("Invalid MoveP duration")
-        payload = {"target_group": int(side == "right"), "time": float(duration_sec), "pos": pos}
+        payload = {"target_group": group, "time": float(duration_sec), "pos": pos}
         data = self.request("request_movep", payload).get("data", {})
         _raise_if_motion_rejected("MoveP", data)
         return data
 
     def move_l(self, side, tcp, duration_sec):
-        """Single absolute SDK TCP waypoint, base_Link metres and wxyz."""
-        pos = list(map(float, tcp))
-        if side not in ("left", "right") or len(pos) != 7 or not all(map(math.isfinite, pos)):
-            raise ValueError("Invalid MoveL pose")
+        """One absolute SDK waypoint for either arm or both arms."""
+        group, pos = Tron2OfficialClient._pose_group(side, tcp)
         if not math.isfinite(duration_sec) or duration_sec <= 0:
             raise ValueError("Invalid MoveL duration")
-        waypoint = {"target_group": int(side == "right"), "execution_duration": float(duration_sec),
+        waypoint = {"target_group": group, "execution_duration": float(duration_sec),
                     "execution_speed": 0., "execution_acc": 0., "blending_radius": 0., "poses": pos}
         data = self.request("request_movel", {"waypoints": [waypoint]}).get("data", {})
         _raise_if_motion_rejected("MoveL", data)

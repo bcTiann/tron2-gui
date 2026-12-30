@@ -57,7 +57,7 @@ class BackoffTests(TestCase):
         from tron2_pose_studio.station import scan
 
         layout = scan.Layout(low=(0, 0, 0), high=(10, 1, 1))
-        task = SimpleNamespace(limits=curobo.CURRENT, scene=SimpleNamespace(height=0))
+        task = SimpleNamespace(limits=curobo.CURRENT, scene=SimpleNamespace(height=0, retraction_mm=None))
         solver = SimpleNamespace(delta=np.zeros(3), origin=np.zeros(3), radius=1)
         cache = Mock()
         hit = dict(A=True, B=True, C=False, status="preview")

@@ -16,7 +16,7 @@ jobs:
         with:
           node-version: '22'
       - run: uv sync --locked --extra camera
-      - run: .venv/bin/tron2-gui --fetch-model
+      - run: .venv/bin/tron2-gui --mobile --fetch-model
       - run: .venv/bin/python -m unittest discover -s tests
       - run: node --test tests/*.cjs
       - run: cd integrations/robodojo/overlay && ../../../.venv/bin/python -m unittest discover -s tests
@@ -27,4 +27,4 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/wheel/bin/python" dist/*.whl
           cd "$RUNNER_TEMP"
           wheel/bin/tron2-gui --help
-          wheel/bin/tron2-gui --fetch-model
+          wheel/bin/tron2-gui --mobile --fetch-model

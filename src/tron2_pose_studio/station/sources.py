@@ -222,6 +222,8 @@ class Sources:
         feedback = self.feedback(s)
         live = bool(feedback and s.link.latest.fresh() and s.link.latest.verified)
         ready = live and motion and motion["controller"] in ("ST_DEVED", "ST_HOLDING")
+        if getattr(self.args, "mobile", False) and ready:
+            ready = motion["controller"] == "ST_DEVED" and s.motion.available(s)
         active = not (s.vision.inspect or s.program.preview or s.editors or s.dragging or s.teach)
         check = s.diagnostics.preflight(s) if feedback else {}
         settling = self.fit_status in ("sampling", "fitting")
@@ -257,7 +259,23 @@ class Sources:
         }
 
     def state(self, s):
+        mobile = None
+        if getattr(self.args, "mobile", False):
+            mobile = {"unavailable": True}
+            if self.current == "robot" and s.link.owner:
+                frame = s.link.latest
+                if frame and frame.fresh() and frame.identified:
+                    mobile = dict(frame.mobile or {}, version=".".join(map(str, frame.version or ())))
+            if self.args.enable_mobile:
+                controller = s.link.mobile_control
+                mobile["control"] = controller.state() if controller else {"ready": False}
+                if self.args.enable_motion:
+                    mobile["control"]["armBusy"] = self.busy(s)
+                    mobile["control"]["armReady"] = bool(
+                        controller and controller.arm_ready() and not self.busy(s)
+                    )
         return {
+            "mobile": mobile,
             "current": self.current,
             "generation": self.generation,
             "running": self.sim is not None,
@@ -333,6 +351,21 @@ class Sources:
     def action(self, s, uid, value):
         gen, key, val = value
         if gen != self.generation or uid not in s.peers or uid not in s.access:
+            return
+        if key == "mobile":
+            control = s.link.mobile_control
+            if self.current == "robot" and uid == s.link.owner and isinstance(val, dict):
+                if val.get("op") == "cancel" and getattr(s.link, "web_job", None):
+                    s.link.web_job.cancel.set()
+                if not control:
+                    return
+                if len(s.peers) != 1:
+                    control.cancel_input()
+                elif val.get("op") in ("cancel", "release", "stop") or not self.busy(s):
+                    control.handle(val)
+            return
+        if (self.current == "robot" and getattr(self.args, "mobile", False) is True
+                and key in ("motion", "axes") and (uid != s.link.owner or len(s.peers) != 1)):
             return
         if key == "source":
             self.switch(s, val, uid)

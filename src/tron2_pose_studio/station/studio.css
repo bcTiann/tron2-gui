@@ -152,6 +152,12 @@ body #root {
   margin-right: 20px;
   gap: 5px;
 }
+#studio strong .variant {
+  font: 600 12px/1.6 system-ui, sans-serif;
+  color: var(--accent);
+  letter-spacing: 0;
+  margin-left: 3px;
+}
 #studio strong span {
   font-weight: 460;
 }

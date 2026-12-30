@@ -1,66 +1,107 @@
-# 经典示教器 · 真机接入与验收
+# 移动双臂 · Mobile platform
 
-本文对应旧版入口 `tron2-classic`。当前统一看板请使用[数据源与操作指南](studio-sources.md)。
+固定双臂和移动双臂都使用 `tron2-gui`。固定双臂的标定、真机控制与相机配置见[数据源指南](studio-sources.md)。移动模式面向带底盘和升降柱的设备，使用主控的软件编号。已在 2.8.7 上验证只读反馈。控制流程已用模拟主控测试，尚未实机运动验收。
 
-## 首次连接
+<a id="profiles"></a>
+## 识别机型和匹配本地配置
 
-本工具使用控制器的 WebSocket 接口，默认端口 5000。控制器地址与相机主机可以不同。默认只读。控制模式需要显式传入 `--enable-motion`。有多台机器人时，每次核对界面上的设备编号、IP 和真机。设备编号取自启动参数，不能单靠显示的编号验证目标设备身份。
+`tron2-gui --detect --robot-host robot.local` 向指定主控的 8888 端口发送一次只读 HTTP 请求。当前支持的两种配置按 `sn` 前缀选择，`DACH_TRON2A_` 对应固定双臂，`DACH_TRON2B_` 对应移动双臂。编号描述的是控制器配置，无法检测自行改装的底盘。请核对顶栏机型。SDK 仍按完整编号匹配设备。
 
-已知配置时可用以下命令替代交互输入。将大写占位内容替换为你自己的配置。
+- 8888 不可达时，去掉 `--detect`，改用 `--studio-sources --read-only --robot-id DACH_TRON2A_EXAMPLE` 或 B 型的完整编号。手动指定不能替代控制模式所需的主控状态核对。
+- 可选的本地文件 `~/.config/tron2-gui/robots.json` 按完整编号绑定设备。把示例编号、路径和主机名换成自己的值。B 型未安装预览器时保留空对象 `{}` 即可。不要提交这个文件，也不要使用他人提供的可执行文件路径。
 
-```bash
-uv run --locked tron2-classic --robot-host CONTROLLER_HOST --robot-id DACH_TRON2A_XXX --read-only
+```json
+{
+  "DACH_TRON2A_EXAMPLE": {
+    "calibration_root": "~/calibration",
+    "bundle": "~/calibration/calibration_bundle.json",
+    "camera_host": "user@camera.local"
+  },
+  "DACH_TRON2B_EXAMPLE": {
+    "planner_exec": "~/.local/share/tron2-limx-arm64-b/studio-plan"
+  }
+}
 ```
 
-- **读不到反馈**。确认电脑到控制器的网络、控制器运行状态、accid、端口和协议。控制器需要提供 `request_get_joint_state`、`request_get_move_pose`、`request_get_limx_2fclaw_state`。实测姿态以真实反馈为准，TCP 反馈的更新频率低于关节反馈。
-- **端口冲突**。用 `--port 8768` 改本地页面端口。用 `--robot-port` 改设备端口。
-- **无法访问 GitHub**。在有网络的电脑运行 `uv run --locked tron2-classic --fetch-model`，复制命令打印的完整缓存目录。目标机用 `--model-dir /path/to/DACH_TRON2A` 指向含 urdf、xml、meshes 的这一层。程序使用 SHA-256 验证固定版本。Python 依赖也需提前安装。
-- **只检查姿态文件**。已缓存模型后使用 `--offline --robot-id DACH_TRON2A_XXX`，不会建立 SDK 连接。可传 `--initial-preview` 载入包含 robot_accid、q_rad 和 gripper_percent 的单姿态 JSON。q_rad 的 16 个值依次是左臂 7、右臂 7、头部俯仰和偏航，开度为左右两个百分数。
-- **更换末端或机型**。标准 SDK TCP 在腕部末轴坐标系中的偏移为 (−0.0338, 0, −0.2125) m。更换工具、改变安装或机型后，应重新核对 TCP、限位、夹爪联动和碰撞模型。本版没有其他机型配置。
-
-## 下发前检查
-
-1. 由熟悉该机器人的操作者对照厂商文档检查工作区、控制模式、急停和其他控制进程。在可信独占的电脑上运行。工作台、线缆、人员和外接工具不在模型检查范围内。
-2. 先只读核对关节顺序、角度单位、夹爪开度与左右 TCP。蓝色对齐真机后，检查末端是否对应，若有异常停止验证。
-3. 重新以 `--enable-motion` 启动。先在已确认净空的范围内验证单一部位和小范围变更。核对弹窗的设备编号、关节、时长和目标，再确认。确认窗口 45 秒过期，状态变化时需重新核对。请观察实际反馈，模型可解不代表运动路径可用。
-4. 打开确认窗口前会预检整条 MoveJ 路径。执行时，每段 MoveJ 下发前会用最新反馈再次检查。程序按原厂几何对关节插值进行离散自碰撞检查。它不覆盖全部连续运动、环境、头部或夹爪独立动作。时长由用户选择，程序不证明速度、力矩或负载合适。Prepare 和停车可能经过侧向展开，需检查两侧空间。反馈异常时停止后续操作。
-
-## 中途停止后续段
-
-执行期间，右侧顶部的红色「停止后续段」会取消尚未发送的指令。已经发出或正在传输的指令仍可能执行。请观察当前段的实际反馈，等待动作结束。该按钮没有硬件急停功能。
-
-最后一个浏览器页面关闭或刷新导致连接数归零时，程序会断开 SDK 并取消剩余段。重新打开后手动连接，核对实际姿态再重新确认。遇到异常按现场急停规程处理。
-
-## 可选的头相机 TCP 投影
-
-使用自己设备的 [TRON2 相机标定工具](https://github.com/zengxiong111/tron2_camera_calibration) 工作目录。需要有同一台机器人的三相机标定导出包、原始内外参文件、`sp_vision/configs/` 中的 head、wrist_left、wrist 配置和对应 assembly URDF，且三者指向同一份机器人模型。标定读取只解析 JSON 和 URDF，关节正解由本包通过 yourdfpy 计算，无需安装外部标定仓库的 Python 模块。请勿使用其他设备的标定值。
-
-在相机主机配置 ROS 2 彩色压缩图像与关节反馈，确认相机主机提供 rclpy 和 sensor_msgs，先核实 SSH 主机密钥并配置公钥登录。点击采集时，本程序通过 SSH 将随包提供的 ros_snapshot.py 送入远端 Python 标准输入，临时订阅话题，取得一帧后退出。默认订阅 `/camera/top/color/image_raw/compressed` 和 `/joint_states`，可在 head_config.json 的 capture 字段中设置 color_topic、joint_topic、ros_setup 和 ros_domain_id。以下参数为占位示例。
+统一的 macOS 启动器会读取上述文件。命令行显式指定文件，以下命令启用控制界面。
 
 ```bash
-uv run --locked --extra camera tron2-classic \
-  --robot-host CONTROLLER_HOST --robot-id DACH_TRON2A_XXX \
-  --calibration-root /path/to/tron2_camera_calibration \
-  --bundle /path/to/calibration_bundle.json \
-  --camera-host USER@CAMERA_HOST
+uv run --locked --extra camera tron2-gui --detect --robot-host robot.local \
+  --profiles ~/.config/tron2-gui/robots.json --enable-motion
 ```
 
-初次使用只读模式。核对分辨率、相机坐标系、镜头参数、时间同步和投影后，再考虑开启运动。相机页按键采集单帧，使用与曝光匹配的关节计算实际 TCP。未匹配到同步帧会提示超时。只指定标定目录和标定包时，可使用标定模型而不连接相机。
+不需要相机时可删除 `camera_host`。配置里没有当前设备时会提示错误。未传 `--profiles` 的命令行仍按原有参数启动。两台机器共用地址时，结束旧工作空间再重新启动。不要在运行中拔换设备。
 
-## 验收记录建议
+## 移动版专用启动器
 
-记录机型、控制器固件版本、操作系统、工具版本、检查项目、实际反馈和中止原因。公开 issue 前移除 IP、设备编号、用户名、工作目录、标定包、SSH 信息和现场图像。
+安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 后在项目目录运行。macOS 可以双击 `Tron2-Mobile.command`。按回车默认离线，选 2 只读，选 3 控制整机，选 4 仅控制底盘和升降柱。双击入口默认页面为 http://127.0.0.1:8836/ 。命令行默认端口为 8767，可用 `--port` 指定。
 
-## v0.1.0 验收记录
+```bash
+uv run --locked tron2-gui --mobile
+```
 
-在一台标准双夹爪 DACH TRON2A 上，通过本地浏览器和真实控制器完成以下检查。角度和开度来自 SDK 回读，无法代表其他设备的精度。TCP 差值比较本地计算与控制器报告值，未使用外部测量仪器。
+第一次会从逐际官方仓库下载并校验模型。可提前运行 `uv run --locked tron2-gui --mobile --fetch-model` 预热缓存。离线预览显示整机，缺失的反馈显示为横线。点击顶栏「移动平台」可收起或打开面板。
 
-| 检查 | 本次结果 |
-| --- | --- |
-| 只读连接、16 轴、夹爪与双臂 TCP | 蓝色目标对齐后，两侧 TCP 位置差均小于 0.05 mm，姿态差均小于 0.03° |
-| 等待 46 秒再确认、修改输入、自碰撞目标 | 三项均被拦截，未发送控制命令 |
-| 双夹爪 5% 后闭合 | 两侧反馈均进入目标 ±1 个百分点范围 |
-| 头偏航和左腕横滚各增加 3° 后回位 | 每段 3 秒，左腕运动期间右臂最大角度变化小于 0.012° |
-| 原厂 OpenPI Prepare、回停车位 | 各两段，结束时最大关节误差分别为 0.23° 和 0.21° 以内 |
+### 只读连接
 
-可选头相机已用历史同步帧验证投影。验收时 ROS 2 图像和关节话题没有发布者，实时采集尚未验证。多段中止、阻塞请求和超时分支另有自动化测试。实际净空仍需现场确认。
+把下面两个示例值换成主控地址和完整软件编号。连接使用主控 SDK，默认端口 5000。无需登录算力盒。首次打开页面处于未连接状态，点击「连接」才建立设备连接。
+
+```bash
+export ROBOT_HOST=robot.local
+export ROBOT_ID=DACH_TRON2B_EXAMPLE
+uv run --locked tron2-gui --mobile --read-only \
+  --robot-host "$ROBOT_HOST" --robot-id "$ROBOT_ID"
+```
+
+只读连接仅允许关节、夹爪、底盘和升降位置四种查询。设备标识不匹配时拒绝反馈。页面按主控提供的字段展示纵向速度、横摆角速度和高度。主控若提供升降速度、行程和限位，也会一起显示。当前接口没有提供独立轮速、舵角、横移速度或里程计，界面不会用指令积分推算底盘位置。
+
+### 整机控制
+
+先核对设备、场地、净空和实体急停，确保只有一个操作员。关闭上一个只读会话并用同一组变量启动。GUI 不会切换工作模式、上电或自动执行动作。
+
+```bash
+uv run --locked tron2-gui --mobile --enable-motion \
+  --robot-host "$ROBOT_HOST" --robot-id "$ROBOT_ID"
+```
+
+整机模式需要完整的 `DACH_TRON2B_…` 编号。只需要底盘和升降时，将上面的 `--mobile --enable-motion` 换成 `--enable-mobile`，上身将保持只读。
+
+1. 点击「连接真机」，确认反馈来自目标设备。控制还要核对主控端口 8888 的设备编号和上层开发者模式，要求主控 2.8.7 或以上、工作状态 ST_DEVED 或 ST_HOLDING、反馈有效、单个页面。条件满足后对应控制直接可用。连接本身不发运动指令。
+2. 底盘按住方向键移动，松开后请求零速。六个方向包括前后、左右横移和左右旋转。滑块是比例，默认 20%。纯横移的默认阈值为 20%。「组合输入」可以直接指定 x、y、yaw 三个比例，各在 −1 到 1 之间，按住发送。组合输入使用自身数值。
+3. 升降位置模式输入绝对高度和到达时间，范围按设备报告的行程校验。0 ms 表示最快到达。速度模式使用带正负号的 mm/s 和大于 0 的整数毫秒。先查看参数，再次点击才下发。主控应答表示已收到，实际结果看高度反馈。
+4. 双臂控制要求主控处于 ST_DEVED。待平台停稳、反馈更新后，在关节面板选择左臂、右臂或双臂，从实测角度编辑，核对目标后点击「执行关节」或「执行双臂」。单臂 MoveJ 会保留另一臂实测关节角。头部和夹爪使用原有快捷面板。双臂任务独占 SDK 连接，结束后正常反馈恢复即可继续操作。
+5. 离开前松开底盘按钮并从顶栏断开连接。Esc、收起面板、页面失焦或关闭会清除按住状态和待发指令。底盘按住期间需要持续收到浏览器信号，超时会尝试发送零速。连接中断时无法保证零速送达。**断开或底盘停止按钮都不能取消已经下发的升降命令，GUI 不能替代实体急停。**
+
+### 移动版双臂
+
+整机模式的工作空间可选左臂、右臂或双臂。选择「目标关节」可编辑 MoveJ 的关节角。「目标位姿」使用 GUI 原有逆解。使用 MoveP 或 MoveL 时，可以点「取当前位姿」将所选手臂的实测位姿填入编辑器，再按需修改目标。取当前位姿只更新预览。点击「执行 MoveP」或「执行 MoveL」才下发。
+
+- 本地预览使用 B 型模型配套的离线规划器。macOS 启动器的整机模式默认查找 `~/.local/share/tron2-limx-arm64-b/studio-plan`。其他路径可通过环境变量 `TRON2_PLANNER_EXEC` 或命令行选项 `--planner-exec` 指定。预览器需兼容项目中 `station/movep.py` 的标准输入输出协议。仓库不包含私有运行库。未配置时保留 GUI 逆解和关节控制。
+- 双臂模式下，预览器从同一起点分别计算左右臂，再按相同时间轴显示。真机使用一次 `request_movep` 或 `request_movel`，`target_group=2`，左臂在前，右臂在后。预览不能保证与主控双臂轨迹一致，MoveP 和 MoveL 不做 GUI 碰撞检查。
+- 关节速度抖动只计入诊断。双臂按钮和预设不依赖瞬时静止标记。设备身份、反馈时效、主控模式、平台指令占用和下发时的实测起点仍会核对。
+
+## 官方接口与模型
+
+参见[逐际 TRON 2 SDK 第 3.6 节](https://www.limxdynamics.com/zh/documents/847884267345285120)。底盘和升降运动由主控完成。软件只校验参数、发送官方请求并显示回执与反馈。
+
+| 功能 | 主控请求 | 参数 |
+| --- | --- | --- |
+| 关节直达 | `request_movej` | 左 7 + 右 7 个关节角 (rad)、时间 (s) |
+| 点到点 | `request_movep` | target_group、pos、time |
+| 直线 | `request_movel` | waypoints，每个路点含 target_group、poses、execution_duration |
+| 头部与夹爪 | `request_moveh`、`request_set_limx_2fclaw_cmd` | 头部角度和时间，夹爪开度、速度、力度 |
+| 底盘运动 | `request_chassis_move` | x、y、yaw 比例 |
+| 指定高度 | `request_set_lifter_position` | position (mm)、duration (ms) |
+| 指定速度 | `request_set_lifter_velocity` | velocity (mm/s)、duration (ms) |
+| 底盘反馈 | `request_chassis_state` | 空对象 |
+| 升降反馈 | `request_get_lifter_position` | 空对象 |
+
+### 几何与验收范围
+
+B 型整机使用逐际 DACH_TRON2B 的双臂与活动夹爪，拼接同版本 DAM_TRON2B 的底盘和升降柱碰撞几何。双臂规划按主控上报的行程和高度固定升降柱，以双臂基座为参考。主控返回 `fail_no_data` 时，升降面板显示无数据，升降指令不可用。双臂和底盘仍可独立操作。此时模型沿用最近有效的升降高度，未取得过高度时按默认最大伸展显示。请核对实物净空，手臂控制不以升降高度或平台速度为前提。移动版默认关闭桌面碰撞模型，现场的桌面、障碍物和移动过程净空需人工核对。关节控制无需固定版相机标定。
+
+实机只读测试中，空闲状态的主控末端位姿与关节正解曾明显不一致。执行依赖末端位姿的路径前，GUI 检查相应手臂的位置与姿态差异，达到 20 mm 或 10° 时阻止下发。这是 GUI 的一致性检查阈值。关节直达与关节预设沿用实测关节角和碰撞检查。实机运动尚未验收。
+
+## 分享给同事
+
+使用仓库中的启动器、源码、`uv.lock` 和模型校验清单即可。不要把设备编号、标定目录、缓存、现场画面或虚拟环境放到仓库。下载 ZIP 后若启动器没有执行权限，可在解压目录运行 `bash Tron2-Mobile.command`。Linux 和 macOS 都可以直接用上面的 uv 命令。

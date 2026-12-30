@@ -301,3 +301,53 @@ class WebPathTests(TestCase):
         with self.assertRaises(ValueError):
             self.flow.action(self.s, "a", ["preset", "zero"])
         self.assertIsNone(self.s.link.web_job)
+
+    def mobile_station(self):
+        from tron2_pose_studio.presets import Pose
+        from tron2_pose_studio.reach.world import Scene
+
+        s = self.s
+        s.scene = Scene("", "", (), retraction_mm=60, table_enabled=False)
+        s.link.latest = Mock(verified=True, pose=Pose(s.scene.start, s.scene.openings))
+        s.link.latest.fresh.return_value = True
+        s.link.stable = False
+        s.link.args.mobile = s.link.args.studio_sources = True
+        s.link.args.bundle = None
+        s.link.mobile_control = Mock()
+        s.link.mobile_control.arm_ready.return_value = True
+        s.editors, s.inspector = set(), None
+        s.vision, s.program = Mock(inspect=False), Mock(preview=False)
+        s.pool = Mock()
+        s.target = Mock(offset=42)
+        return s
+
+    def test_mobile_preset_ignores_noisy_velocity_and_editor_revisions(self):
+        s = self.mobile_station()
+        self.flow.action(s, "a", ["preset", "park"])
+        future = self.flow.pending[0]
+        future.result.return_value = (
+            dict(schema="tron2.quick.v1", include_table=False, waypoints=[[0.] * 14, [1.] * 14]),
+            dict(action="park", percent=s.percent),
+        )
+        s.revision += 1
+        self.flow.planned(s, future)
+        self.assertTrue(self.flow.valid_review(s), self.flow.error)
+        self.assertIsNone(s.link.web_job)
+        for field in ("fresh", "verified", "platform"):
+            with self.subTest(field=field):
+                s.link.latest.fresh.return_value = field != "fresh"
+                s.link.latest.verified = field != "verified"
+                s.link.mobile_control.arm_ready.return_value = field != "platform"
+                self.assertFalse(self.flow.valid_review(s))
+
+    def test_mobile_dual_pose_keeps_native_command(self):
+        s = self.mobile_station()
+        s.dual = True
+        for method in ("MoveL", "MoveP"):
+            s.route = SimpleNamespace(mode=method, tcp=(0., 0., 0., 1., 0., 0., 0.) * 2,
+                                      vertices=np.zeros((2, 14)), percent=s.percent, duration=2.5)
+            self.flow.action(s, "a", ["review", [s.revision, s.percent]])
+            _, _, details, plan = self.flow.review
+            self.assertEqual(details["method"], method)
+            self.assertEqual(plan["side"], "both")
+            self.assertEqual(plan["tcp"], list(s.route.tcp))

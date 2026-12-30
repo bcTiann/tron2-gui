@@ -104,3 +104,47 @@ class MovePTests(TestCase):
             Isaac.submit_pose(sim, "left", Obj(tcp=self.tcp, duration=2., mode=mode))
             msg = unpack_rows(json.loads(wire_command(sim.tx.submit.call_args.args[1])))
             self.assertEqual(msg, dict(id=6, method=mode, side="left", tcp=list(self.tcp), duration=2.))
+
+    def test_pair_previews_left_then_right_and_retains_native_method(self):
+        from tron2_pose_studio.station import diagnostics as d
+
+        self.task.scene.openings = (95., 95.)
+        self.task.limits = d.CURRENT
+        left = Obj(**vars(self.task))
+        left.side = "left"
+        left.target = lambda cm: np.array([.45, .2, -.40])
+        pair = [(left, None), (self.task, None)]
+        pose = d.Pose(self.task.scene.start, self.task.scene.openings)
+        for method, first in (("MoveP", 0), ("MoveL", 2)):
+            self.planner.request.reset_mock()
+            self.planner.request.side_effect = [(0, np.roll(self.rows, 7, axis=1)), (0, self.rows)]
+            result = self.planner.solve_pair(pair, 50, Event(), method)
+            route = result["route"]
+            self.assertEqual([c.args[0][0] for c in self.planner.request.call_args_list], [first, first + 1])
+            self.assertEqual((route.mode, route.duration), (method, 2.))
+            self.assertEqual(len(route.tcp), 14)
+            self.assertEqual((route.tcp[1], route.tcp[8]), (.2, -.2))
+            self.assertEqual(d.review(self.task, None, route, pose, pair), "checked")
+            np.testing.assert_allclose(route.vertices[-1, [0, 7]], [.3, .3])
+            self.planner.request.side_effect = [(-1, None), (0, self.rows)]
+            one = self.planner.solve_pair(pair, 50, Event(), method)
+            np.testing.assert_allclose(one["trace"], self.rows)
+            self.planner.request.side_effect = [(0, np.roll(self.rows, 7, axis=1)), (4, None)]
+            self.assertFalse(self.planner.solve_pair(pair, 50, Event(), method)["paths"])
+
+    def test_paired_sdk_payloads(self):
+        client = Mock()
+        client.request.return_value = {"data": {"result": "success"}}
+        poses = [*self.tcp, *self.tcp]
+        for fn, title in ((Tron2OfficialClient.move_p, "request_movep"), (Tron2OfficialClient.move_l, "request_movel")):
+            client.reset_mock()
+            for side, wrong in (("left", poses), ("both", self.tcp), ("bad", self.tcp)):
+                with self.assertRaises(ValueError):
+                    fn(client, side, wrong, 2.)
+            fn(client, "both", poses, 2.)
+            client.request.assert_called_once()
+            name, payload = client.request.call_args.args
+            self.assertEqual(name, title)
+            point = payload["waypoints"][0] if "waypoints" in payload else payload
+            self.assertEqual(point["target_group"], 2)
+            self.assertEqual(point.get("pos", point.get("poses")), poses)

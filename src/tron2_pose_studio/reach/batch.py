@@ -46,6 +46,11 @@ def settings(task):
         config.pop("jaw_overlap_m")
     # Preserve existing cache keys for the original centred workbench.
     config["scene"].pop("table_size")
+    if task.scene.retraction_mm is None:
+        config["scene"].pop("retraction_mm")
+    else:
+        dam = Path(task.scene.xml).parents[2] / "DAM_TRON2B/xml/robot.xml"
+        config["scene"]["mobile_xml_sha256"] = digest(str(dam), dam.stat().st_mtime_ns)
     if task.scene.table_enabled:
         config["scene"].pop("table_enabled")
     if not task.scene.table_yaw:

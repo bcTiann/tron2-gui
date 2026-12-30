@@ -26,14 +26,13 @@ from ..reach.planning import evaluate
 from ..reach.seeds import init_worker
 from ..reach.world import MAX_JAW_OVERLAP_M, READY, SLICES, Scene, Task, World
 from ..tcp import SDK_FROM_TOOL
-from . import camera_edit, project
+from . import camera_edit, curobo, project
 from .diagnostics import Diagnostics
 from .dual import PairWorld, pair_tasks, solve_pair
 from .executor import Run
-from .link import Link, near
+from .link import Link, feedback_ready, near
 from .metrics import measure
 from .nearby import FAILURES, move_grasp, search_nearby
-from . import curobo
 from .scan import DETOUR, cache_id
 from .scene import Viewport
 from .scenery import Scenery
@@ -259,7 +258,7 @@ class Station:
             lambda uid: (
                 not self.stop.is_set()
                 and uid in self.access
-                and (unified or len(self.access) == 1)
+                and ((unified and not getattr(args, "enable_mobile", False)) or len(self.access) == 1)
                 and self.peers.get(uid) is not None
             ),
         )
@@ -275,6 +274,8 @@ class Station:
         self.editors = set()
         self.dirty = False
         self.scene = Scene.load(args.collision_xml, calibration)
+        if getattr(args, "mobile", False) and not args.robot_id.startswith("DACH_TRON2A_"):
+            self.scene = replace(self.scene, retraction_mm=0, table_enabled=False)
         if self.isaac:
             from .isaac import stack_blocks_scene
 
@@ -309,17 +310,32 @@ class Station:
         self.source = "ready"
         self.dragging = False
         self.view = Viewport(server, self.scene, urdf, bool(args.bundle), self.post)
+        self.mount = None
+        if getattr(args, "mobile", False):
+            from .mount import MountVisual
+
+            self.view.layers.update(table=False, grid=False, goal=args.enable_motion, ik=args.enable_motion)
+            self.mount = MountVisual(server.scene, args.mount_dir)
+            self.view.camera(server.initial_camera, "mobile", None)
         self.pool = ThreadPoolExecutor(2, thread_name_prefix="studio")
         self.edits = {k: camera_edit.EditHistory() for k in SLICES}
         self.sent_overlay = {}
         self.survey = Survey(server, self.post, args.reach_cache)
+        if self.mount:
+            if not args.enable_motion:
+                self.mode = "hide"
+            self.survey.grid = replace(self.survey.grid, space="point")
         planner_host = getattr(args, "planner_host", None) or getattr(args, "isaac_host", None)
         planner_root = getattr(args, "planner_root", None) or getattr(args, "isaac_root", None)
-        if planner_host and planner_root:
+        executable = getattr(args, "planner_exec", None)
+        if executable or (planner_host and planner_root):
             from .movep import Planner
 
-            self.movep = Planner(planner_host, planner_root)
-            self.movel = Planner(planner_host, planner_root)
+            if executable:
+                self.movep = self.movel = Planner(executable=executable)
+            else:
+                self.movep = Planner(planner_host, planner_root)
+                self.movel = Planner(planner_host, planner_root)
         self.auto = True
         self.auto_due = None
         self.cancel = Event()
@@ -406,13 +422,18 @@ class Station:
         uid = str(client.client_id)
         self.access[uid] = token = secrets.token_urlsafe(24)
         config = {
+            "variant": "A" if self.link.args.robot_id.startswith("DACH_TRON2A_") or not self.mount else "B",
+            "platform": bool(self.mount),
             "sectionWorker": (WEB / "section_worker.js").read_text(),
             "endpoint": f"ws://127.0.0.1:{self.socket_port}/{uid}/{token}",
-            "css": (WEB / "studio.css").read_text() + (WEB / "camera_edit.css").read_text(),
+            "css": (WEB / "studio.css").read_text() + (WEB / "camera_edit.css").read_text()
+                   + ((WEB / "mobile.css").read_text() if self.mount else ""),
         }
         source = "const config=" + json.dumps(config) + ";\n" + (WEB / "studio.js").read_text().replace(
             "/* CAMERA_EDIT */", (WEB / "camera_edit.js").read_text()
         )
+        if self.mount:
+            source = source.replace("/* MOBILE */", (WEB / "mobile.js").read_text())
         client._websock_connection.queue_message(RunJavascriptMessage(source))
 
     def channel(self, socket):
@@ -462,6 +483,11 @@ class Station:
 
     def arm_goal(self):
         """Base edits on the selected endpoint, never an in-flight playback frame."""
+        if self.robot_editor and getattr(self, "mount", None) is not None:
+            # A mobile session opens with the IK ghost hidden. A first edit
+            # must not silently copy six joints from an invisible solution.
+            manual = self.target.manual_joints(self.side)
+            return (manual.copy(), "joint") if manual is not None else (self.arm_start(), "start")
         if self.pinned is not None:
             return self.pinned.copy(), "joint"
         if self.robot_editor and self.source == "frozen" and self.link.latest:
@@ -535,6 +561,11 @@ class Station:
         self.target.bind_joints(side, q, point, wrist)
         self.invalidate()
 
+    @property
+    def pose_planner_available(self):
+        return (self.movep is not None and self.limits == CURRENT
+                and (not self.dual or (self.mount is not None and self.robot_editor)))
+
     def invalidate(self, plan=False, allow_auto=True, preserve=False, *, defer=False):
         self.diagnostics.invalidate()
         if not plan and self.motion and self.motion.phase in ("sent", "stopped", "homed"):
@@ -599,7 +630,7 @@ class Station:
             self.contact = w.failure
             return
         other = "right" if self.side == "left" else "left"
-        if self.planner in ("movep", "movel") and not self.dual and self.limits == CURRENT:
+        if self.planner in ("movep", "movel") and self.pose_planner_available:
             self.pinned = None
             self.result = None
             self.status = "planning"
@@ -607,8 +638,13 @@ class Station:
                 self.auto_due = None
                 method = "MoveL" if self.planner == "movel" else "MoveP"
                 planner = self.movel if method == "MoveL" else self.movep
-                self.pending = self.pool.submit(planner.solve, task, cm, self.percent, self.cancel, method)
-                if method == "MoveP":
+                if self.dual:
+                    self.pending = self.pool.submit(
+                        planner.solve_pair, pair_tasks(task, cm, self.partner), self.percent, self.cancel, method
+                    )
+                else:
+                    self.pending = self.pool.submit(planner.solve, task, cm, self.percent, self.cancel, method)
+                if method == "MoveP" and not self.dual and self.movel is not self.movep:
                     self.linear_due = monotonic() + .8
                 self.pending.add_done_callback(lambda fut: self.post("done", (revision, fut)))
             elif allow_auto:
@@ -675,10 +711,12 @@ class Station:
             path = result["trace"]
             if result.get("source") in ("MoveP", "MoveL"):
                 task, cm = self.task()
-                point, rotation = World(task).fk(path[-1])
-                cosine = np.clip((np.trace(rotation.T @ task.goal) - 1) / 2, -1, 1)
-                result["poseError"] = [float(np.linalg.norm(point - task.target(cm)) * 1000),
-                                       float(np.degrees(np.arccos(cosine)))]
+                errors = []
+                for arm, goal in pair_tasks(task, cm, self.partner) if self.dual else [(task, cm)]:
+                    point, rotation = World(arm).fk(path[-1, SLICES[arm.side]] if self.dual else path[-1])
+                    cosine = np.clip((np.trace(rotation.T @ arm.goal) - 1) / 2, -1, 1)
+                    errors.append([np.linalg.norm(point - arm.target(goal)) * 1000, np.degrees(np.arccos(cosine))])
+                result["poseError"] = np.max(errors, axis=0).tolist()
             self.route = result["route"].scaled(self.percent)
             self.t = float(self.route.duration)
             if self.dual:
@@ -876,10 +914,15 @@ class Station:
 
     def sync(self):
         f = self.link.latest
-        if not (f and f.fresh() and self.link.stable and not self.teach and not self.link.busy):
+        if not feedback_ready(self.link) or self.teach or self.link.busy or self.limits != CURRENT:
             return
-        if not f.verified or self.limits != CURRENT:
-            return
+        if getattr(self.scene, "retraction_mm", None) is not None:
+            from .mobile import mount_retraction
+            mm = mount_retraction(f.mobile or {})
+            if mm is not None and mm != self.scene.retraction_mm:
+                self.scene = replace(self.scene, retraction_mm=mm)
+                self.source = "frozen"
+                self.diagnostics.invalidate()
         try:
             start = planning_start(f.pose.q, CURRENT)
         except ValueError:
@@ -1199,6 +1242,11 @@ class Station:
         p = self.program
         sources = getattr(self, "sources", None)
         if sources:
+            if key in ("join", "leave", "viewerLeft"):
+                if getattr(link, "mobile_control", None):
+                    link.mobile_control.cancel_input()
+                if getattr(getattr(link, "args", None), "mobile", False) is True and link.web_job:
+                    link.web_job.cancel.set()
             if key == "device":
                 sources.action(self, uid, v)
                 return
@@ -1408,14 +1456,16 @@ class Station:
                 self.invalidate()
             return
         if key == "planner":
-            if self.teach or self.dual or v not in ("studio", "movep", "movel"):
+            if self.teach or v not in ("studio", "movep", "movel"):
                 raise ValueError
-            if v in ("movep", "movel") and (not self.movep or self.limits != CURRENT):
+            if v in ("movep", "movel") and not self.pose_planner_available:
                 raise ValueError
             if v != self.planner:
                 self.planner = v
                 self.previous = None
                 self.target.manual = None
+                if self.dual:
+                    self.partner.manual = None
                 self.invalidate(plan=v in ("movep", "movel"))
             return
         if key == "dual":
@@ -1425,7 +1475,14 @@ class Station:
             self.previous = None
             if self.dual:
                 self.partner = Target(self.scene.height)
-                if self.side == "left":
+                if self.robot_editor and self.mount is not None:
+                    side = "right" if self.side == "left" else "left"
+                    arm = replace(self.task()[0], side=side, offset=self.partner.offset)
+                    point, rot = World(arm, include_table=False).fk(arm.start)
+                    self.partner.tool = Rotation.from_matrix(rot) * SDK_FROM_TOOL
+                    self.partner.tcp = point - self.partner.shift
+                    self.partner.reference(self.partner.frame)
+                elif self.side == "left":
                     self.partner.tcp[1] *= -1
             self.dragging = False
             self.invalidate()
@@ -1462,7 +1519,7 @@ class Station:
                     if self.motion.phase == "running":
                         return
                     if self.motion.phase == "syncing":
-                        if not (link.stable and link.latest.verified):
+                        if not feedback_ready(link):
                             return
                         link.busy = False
                 self.sync()
@@ -1629,7 +1686,7 @@ class Station:
             elif v in ("home", "focus", "top", "side", "front"):
                 for client in self.server.get_clients().values():
                     if str(client.client_id) == uid:
-                        self.view.camera(client.camera, v, t)
+                        self.view.camera(client.camera, "mobile" if self.mount and v == "home" else v, t)
         elif key == "layer" and v in self.view.layers:
             self.view.layers[v] = not self.view.layers[v]
         elif key in CHOICES and v in CHOICES[key]:
@@ -1732,7 +1789,12 @@ class Station:
             park = v == "park"
             if park and (self.dual or self.vision.inspect or p.preview):
                 return
-            q = PARK_RAD[SLICES[self.side]] if park else task.start
+            if v == "current" and self.robot_editor:
+                if not feedback_ready(self.link) or self.link.busy:
+                    return
+                q = self.link.latest.pose.q[SLICES[self.side]]
+            else:
+                q = PARK_RAD[SLICES[self.side]] if park else task.start
             point, rot = World(task).fk(q)
             t.tool = Rotation.from_matrix(rot) * SDK_FROM_TOOL
             t.tcp = point - t.shift
@@ -1850,6 +1912,9 @@ class Station:
             simulated = Pose(self.execution.measured, self.scene.openings) if self.execution else None
             if self.isaac:
                 simulated = self.isaac.pose
+            if self.mount:
+                data = feedback.mobile if feedback and feedback.fresh() else None
+                self.mount.update((data or {}).get("lift"), self.view.layers["robot"])
             self.view.context(
                 self.scene, self.side, self.teach, self.selected, feedback.pose if feedback else simulated
             )
@@ -1857,7 +1922,7 @@ class Station:
             self.view.target(
                 t,
                 self.side,
-                self.teach or self.program.preview or observing,
+                self.teach or self.program.preview or observing or bool(self.mount and not self.view.layers["goal"]),
                 "hide" if self.execution else self.mode,
                 self.dragging,
             )
@@ -1909,7 +1974,10 @@ class Station:
                 # Keep the settled robot visible until a new preview is requested.
                 self.view.blue.visible = False
             if self.view.path is not None:
-                self.view.path.visible = not self.program.preview and not observing and not comparing
+                self.view.path.visible = (
+                    not self.program.preview and not observing and not comparing
+                    and (not self.mount or self.view.layers["ik"])
+                )
 
         def bounds(profile):
             return [
@@ -1952,14 +2020,14 @@ class Station:
             if free and not self.dual
             else [],
             "fixtures": self.scenery.state(self.scene),
-            "cameraEdit": dict(
+            "cameraEdit": {
                 # Frame the calibrated work surface, never query task objects.
-                workArea=[*self.scene.table_center[:2], *self.scene.table_size[:2], self.scene.table_yaw],
-                height=self.scene.height, point=t.grasp.tolist(), tcp=t.tcp.tolist(), rotation=t.tool.as_matrix().tolist(),
-                anchor=self.edits[self.side].anchor, undo=bool(self.edits[self.side].past),
-                redo=bool(self.edits[self.side].future),
-                routes=self.view.camera_routes if self.route and self.index == 0 else [],
-            ),
+                "workArea": [*self.scene.table_center[:2], *self.scene.table_size[:2], self.scene.table_yaw],
+                "height": self.scene.height, "point": t.grasp.tolist(), "tcp": t.tcp.tolist(), "rotation": t.tool.as_matrix().tolist(),
+                "anchor": self.edits[self.side].anchor, "undo": bool(self.edits[self.side].past),
+                "redo": bool(self.edits[self.side].future),
+                "routes": self.view.camera_routes if self.route and self.index == 0 else [],
+            },
             "vision": self.vision.state(self.scene.height),
             "isaac": self.isaac.state(self) if self.isaac else None,
             "revision": self.revision,
@@ -1973,7 +2041,7 @@ class Station:
             "planner": self.planner,
             "linearReady": self.linear_ready and self.status in ("planning", "no_ik", "movep_iterations"),
             "poseError": r.get("poseError"),
-            "hasMoveP": self.movep is not None and not self.dual and self.limits == CURRENT,
+            "hasMoveP": self.pose_planner_available,
             "scheduled": self.auto_due is not None,
             "scan": scan,
             "auto": self.auto,
@@ -2134,7 +2202,7 @@ class Station:
                     if prior[1] is not cloud:
                         updates['points'] = camera_edit.pack(cloud, '<f4')
                     if updates:
-                        socket.send(json.dumps(dict(overlay=updates)))
+                        socket.send(json.dumps({"overlay": updates}))
                         self.sent_overlay[uid] = (outlines, cloud)
                 if packet and self.delivered.get(uid) != packet["serial"]:
                     if self.isaac:

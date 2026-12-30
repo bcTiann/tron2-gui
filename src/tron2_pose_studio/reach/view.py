@@ -28,8 +28,10 @@ def attachments(api, scene, urdf, calibrated):
     handles = []
     for letter, (center, quat) in zip("LR", scene.cameras):
         link = f"wrist_roll_{letter}_Link"
-        mesh = trimesh.load(Path(scene.xml).parent.parent / "meshes" / (link + "_cam.STL"))
-        pieces = mesh.split(only_watertight=False, repair=False)
+        # TRON2B omits the combined wrist/camera CAD. Use the same case and
+        # plate envelopes as the collision model when that optional file is absent.
+        cad_path = Path(scene.xml).parent.parent / "meshes" / (link + "_cam.STL")
+        pieces = trimesh.load(cad_path).split(only_watertight=False, repair=False) if cad_path.is_file() else ()
         plate = next((m for m in pieces if m.extents[0] > 0.1 and m.bounds[1, 0] > 0.09), None)
         case = next((m for m in pieces if m.bounds[0, 0] > 0.04 and len(m.faces) > 500), None)
         if case is None:

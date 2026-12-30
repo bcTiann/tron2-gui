@@ -21,7 +21,30 @@ def verify(data, size, digest, name):
 
 
 def full_model(directory: Path, *, fetch=False):
-    manifest = json.loads((DATA / "assets.json").read_text())
+    _ensure_assets(directory, URL, "assets.json", fetch)
+    return directory / "urdf/robot_grasper.urdf", directory / "xml/robot_grasper.xml"
+
+
+MOBILE_COMMIT = "15f91105b135515c2a3d3f8d7863af6727ea70f9"
+
+
+def mobile_model():
+    directory = CACHE.parent / MOBILE_COMMIT / "DAM_TRON2B"
+    url = f"https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/{MOBILE_COMMIT}/tron2b/DAM_TRON2B"
+    _ensure_assets(directory, url, "mobile.json", True)
+    return directory
+
+
+def mobile_arms():
+    """B arm chains with moving fingers, from the same release as DAM_TRON2B."""
+    directory = CACHE.parent / MOBILE_COMMIT / "DACH_TRON2B"
+    url = f"https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/{MOBILE_COMMIT}/tron2b/DACH_TRON2B"
+    _ensure_assets(directory, url, "mobile_arms.json", True)
+    return directory / "urdf/robot_grasper.urdf", directory / "xml/robot_grasper.xml"
+
+
+def _ensure_assets(directory, url, filename, fetch):
+    manifest = json.loads((DATA / filename).read_text())
 
     def ensure(name):
         size, digest = manifest[name]
@@ -33,7 +56,7 @@ def full_model(directory: Path, *, fetch=False):
             raise FileNotFoundError(f"Missing {target}. Run tron2-gui --fetch-model first.")
         for attempt in range(3):
             try:
-                with urlopen(f"{URL}/{name}", timeout=35) as response:
+                with urlopen(f"{url}/{name}", timeout=35) as response:
                     blob = response.read(size + 1)
                 break
             except OSError as err:
@@ -52,4 +75,3 @@ def full_model(directory: Path, *, fetch=False):
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(ensure, manifest))
-    return directory / "urdf/robot_grasper.urdf", directory / "xml/robot_grasper.xml"

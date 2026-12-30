@@ -1,8 +1,8 @@
 # Tron2 GUI
 
-**在同一个浏览器工作空间里，为 TRON2A 双臂选取抓取点、检查可达性、规划路径，并连接真机或 Isaac Lab 执行。**
+**在同一个浏览器工作空间里，为 TRON2 双臂规划路径、接入真机或 Isaac Lab，也可以读取和控制移动版的底盘与升降柱。**
 
-A community GUI for LimX DACH_TRON2A. Plan offline, connect to a physical robot, or run RoboDojo tasks in Isaac Lab. [English quick start](docs/quickstart.en.md) · [操作手册](docs/studio.md) · [真机接入](docs/studio-sources.md) · [Isaac Lab](docs/isaac.md)
+A community GUI for LimX TRON2 fixed and mobile dual arms. Plan offline, connect to a physical robot, or run RoboDojo tasks in Isaac Lab. [English quick start](docs/quickstart.en.md) · [操作手册](docs/studio.md) · [真机接入](docs/studio-sources.md) · [Isaac Lab](docs/isaac.md)
 
 ![Tron2 GUI 离线工作空间，黄色夹爪是目标，蓝色手臂是逆解预览，右侧可编辑目标位姿](docs/studio.png)
 
@@ -18,6 +18,25 @@ uv run --locked tron2-gui
 
 浏览器会打开 [本地工作空间](http://127.0.0.1:8767/)。默认离线，首次运行自动下载并校验[机器人模型](NOTICE.md)。端口占用时加 `--port 8768`。也可以先运行 `uv run --locked tron2-gui --fetch-model`，复制打印出的模型目录，在另一台已装好依赖的机器上用 `--model-dir /path/to/DACH_TRON2A` 指定它。
 
+### 切换机器人
+
+macOS 双击 [Tron2-GUI.command](Tron2-GUI.command)。选 1 或 2 离线预览，选 3 只读，选 4 整机控制，选 5 仅移动平台。连接真机时输入主控地址，设备编号留空即可自动识别。
+
+| 机型 | 离线预览 | 机型差异 |
+| --- | --- | --- |
+| A · 固定双臂 | `uv run --locked tron2-gui` | 固定基座与桌面模型。真机运动需要匹配的标定包 |
+| B · 移动双臂 | `uv run --locked tron2-gui --mobile` | 加载底盘、升降柱和 B 型双臂。默认关闭桌面碰撞模型 |
+
+**同一个地址换机器人**时，先在顶栏断开连接，在启动终端按 Ctrl+C 退出。换好设备后再次运行同一条命令，将 `robot.local` 换成主控地址。
+
+```bash
+uv run --locked tron2-gui --detect --robot-host robot.local
+```
+
+启动时只查询一次主控的 `/get_robot_info`，根据软件编号选择机型。顶栏显示所选模型，点击「连接真机」才开始接收 SDK 反馈。默认只读。识别失败时可以[手动指定编号或配置两台设备](docs/hardware.md#profiles)。运行中不会跟随 IP 变化自动换机或沿用旧轨迹。
+
+[移动版操作指南](docs/hardware.md)包含底盘、升降和双臂控制。移动版 MoveP / MoveL 需要另装配套预览器。实机只验证了反馈，运动指令使用模拟主控测试。移动 Isaac 实验不在此版本中。固定版仍保留[经典示教器](docs/classic.md)。
+
 ### 后台资源
 
 工作空间在第一个浏览器连接后加载网格并开始规划。关闭最后一个页面会暂停自动扫描，重新打开会继续。默认连续 30 分钟没有页面连接时，空闲服务会退出，未保存的目标和路径会丢失。有活动的设备连接、Isaac 仿真、执行任务或已编排的序列时，服务会保留。用 Ctrl+C 主动退出。
@@ -27,18 +46,19 @@ uv run --locked tron2-gui
 
 如果用进程管理器运行，请避免同时设置空闲退出和无条件重启。端口已被占用时，先检查已有实例。
 
-**需要单独下载 TRON2 主控升级包吗？** 下表四种常用方式都不用。真机使用机器人上已安装的控制器，默认仿真使用仓库提供的驱动。只有选用[外部运动规划库或特定控制器后端](integrations/robodojo/README.md#planner)时，才需要另行提供相应运行库或后端。
+**需要单独下载 TRON2 主控升级包吗？** 下表这些常用方式都不用。真机使用机器人上已安装的控制器，默认仿真使用仓库提供的驱动。只有选用[外部运动规划库或特定控制器后端](integrations/robodojo/README.md#planner)时，才需要另行提供相应运行库或后端。
 
 | 我想做什么 | 还要准备什么 |
 | --- | --- |
 | 离线规划、扫描可达空间 | 只需上述安装，初次下载需要网络 |
 | 读取真机关节和夹爪反馈 | 可达的主控地址、完整设备编号，使用只读模式 |
-| 真机运动、三路 RGB-D 与点云 | 运动需要匹配的标定目录和标定包。相机还需要 camera 依赖和相机电脑 SSH 权限 |
+| 移动版整机 | B 型主控及完整软件编号，整机用 `--mobile --enable-motion`，仅底盘与升降用 `--enable-mobile` |
+| 固定版双臂运动、三路 RGB-D 与点云 | 双臂运动需要匹配的标定目录和标定包。相机还需要 camera 依赖和相机电脑 SSH 权限 |
 | 接入 Isaac Lab 仿真 | Linux GPU 主机、SSH、RoboDojo 环境与资产、camera 依赖。自带三路虚拟相机，无需真机或标定包 |
 
 ![Tron2 GUI 的真机和仿真数据流，控制指令发给选中的来源，关节反馈与三路 RGB-D 返回工作空间](docs/connections.svg)
 
-## 连接真机
+## 连接固定版真机
 
 先在同一网络中读取反馈。将两个变量改成设备实际值，主控端口默认是 5000。
 
@@ -76,13 +96,13 @@ uv run --locked --extra camera tron2-gui --studio-sources \
 
 ![偏航扫描示例，色块表示不同位置可用的偏航角数量](docs/yaw.png)
 
-更多操作见[工作空间手册](docs/studio.md)、[限位对比](docs/reach.md)和[经典示教器](docs/hardware.md)。
+更多操作见[工作空间手册](docs/studio.md)、[限位对比](docs/reach.md)和[移动双臂](docs/hardware.md)。
 
 ## 开发
 
 ```bash
 uv sync --locked --extra camera
-.venv/bin/tron2-gui --fetch-model
+.venv/bin/tron2-gui --mobile --fetch-model
 .venv/bin/python -m unittest discover -s tests
 node --test tests/*.cjs
 (cd integrations/robodojo/overlay && ../../../.venv/bin/python -m unittest discover -s tests)

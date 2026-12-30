@@ -99,11 +99,12 @@ function guardCameraKeys(signal) {
 }
 const stopCameraKeys = guardCameraKeys(lifecycle.signal);
 ws.addEventListener("close", stopCameraKeys, {signal:lifecycle.signal});
-document.title = "Tron2 GUI";
+const guiTitle = "Tron2 GUI · " + config.variant + (config.platform ? " 移动 / Mobile" : " 固定 / Fixed");
+document.title = guiTitle;
 const get = (id) => host.querySelector("#" + id);
 const all = (sel) => Array.from(host.querySelectorAll(sel));
 const send = (key, value = null) => {
-  const channel = {isaac:"motion", quickControl:"axes", switch:"source", table:"table"}[key];
+  const channel = {mobile:"mobile", isaac:"motion", quickControl:"axes", switch:"source", table:"table"}[key];
   if (state?.sources && channel) {
     value = [state.sources.generation, channel, value];
     key = "device";
@@ -558,7 +559,7 @@ const linkDialog = dialog(
 );
 
 host.innerHTML = `
-<header><strong><i>${icon("robot")}</i>Tron2 <span>GUI</span></strong>
+<header><strong title="${guiTitle}"><i>${icon("robot")}</i>Tron2 <span>GUI</span><small class="variant">${config.variant} · ${config.platform ? "移动 Mobile" : "固定 Fixed"}</small></strong>
 <nav>${button("page", "workspace", "工作空间|Workspace", "cube")}${button("drawer", "", "任务|Tasks", "path")}${button("lab", "world", "场景|Scene", "cube")}${button("lab", "camera", "相机|RGB-D", "camera")}</nav>
 <div class="grow"></div><div id="sourceBox" hidden>
 <button id="connection" data-key="pop" data-val="sourceMenu"></button>
@@ -639,7 +640,7 @@ ${button("isaac", "park", "双臂下垂|Park")}
 <section id="start">${button("pop", "sources", "准备姿态|Ready pose", "robot", "source")}${sideButtons}<div id="dual">${button("dual", "", "双臂|Dual")}</div>
 <div id="sources" class="popup glass" hidden>${["ready", "zero", "park", "snapshot", "detour"].map((k) => button("reset", k, sources[k])).join("")}<small id="stamp"></small></div></section>
 <div id="workspace"><div id="pairInfo" hidden></div>
-<div id="targetSwitch" hidden>${group("targetMode", [["pose","目标位姿|GUI IK"],["movep","点到点|LimX MoveP"],["movel","直线|LimX MoveL"],["joints","目标关节|Joint angles"]])}</div>
+<div id="targetSwitch" hidden>${group("targetMode", [["pose","目标位姿|GUI IK"],["movep","MoveP|点到点"],["movel","MoveL|直线"],["joints","目标关节|Joint angles"]])}</div>
 <section id="armEditor" hidden>
 <div class="jointHeading"><strong id="jointArm"></strong><span id="jointBasis"></span></div>
 ${joints.slice(0, 7).map((label, i) => row("goalJoint", i, label, "J" + (i + 1), "°")).join("")}
@@ -647,7 +648,7 @@ ${joints.slice(0, 7).map((label, i) => row("goalJoint", i, label, "J" + (i + 1),
 <div id="jointReadout"></div>
 </section>
 <div id="poseEditor">
-<section><h2><i class="gold"></i>${bi("目标夹爪|Target gripper")}<div class="grow"></div>${button("align", "park", "定位下垂点|Show Park target", "focus")}${square("reset", "goal", "重置目标|Reset target", "rotate")}</h2>
+<section><h2><i class="gold"></i>${bi("目标夹爪|Target gripper")}<div class="grow"></div>${button("align", "current", "取当前位姿|Use current", "focus")}${button("align", "park", "定位下垂点|Show Park target", "focus")}${square("reset", "goal", "重置目标|Reset target", "rotate")}</h2>
 ${group("pivot", [
   ["grasp", "抓取点|Grasp point"],
   ["tcp", "工具中心|SDK TCP"],
@@ -1152,7 +1153,7 @@ function drawDojo(a, prev) {
     b.setAttribute("aria-pressed", String(current));
   }
   for (const b of all(".dojoPages button")) b.disabled = !ready || a.layouts < 2;
-  document.title = task.split("|")[0] + " · Tron2 GUI";
+  document.title = task.split("|")[0] + " · " + guiTitle;
   if ((waiting || lost) && prev?.status !== a.status) {
     for (const img of all(".photo img")) {
       img.onload = null;
@@ -1201,6 +1202,7 @@ function connectionLabel(a) {
 function drawSources(s, prev) {
   const d = s.sources;
   if (!d) return;
+  mobilePanel?.draw(d);
   if (prev && prev.sources?.generation !== d.generation) {
     clearTimeout(sendTimer);
     queuedAxes = {};
@@ -1213,7 +1215,7 @@ function drawSources(s, prev) {
       img.removeAttribute("src");
       delete img.dataset.serial;
     }
-    if (!s.io?.task) document.title = "Tron2 GUI";
+    if (!s.io?.task) document.title = guiTitle;
   }
   show("sourceBox", true);
   show("offline", false);
@@ -1231,7 +1233,7 @@ function drawSources(s, prev) {
   const info = get("sourceDetail");
   info.hidden = !real;
   if (real) {
-    setBi(info, d.writable ? "真机控制|Robot control" : "只读|Read only");
+    setBi(info, d.mobile && d.writable ? "整机控制 · 双臂与移动平台|Arms and platform" : d.mobile?.control ? "底盘与升降 · 双臂只读|Mobile · Arms read only" : d.writable ? "真机控制|Robot control" : "只读|Read only");
     if (d.cameraError) info.append(document.createTextNode(" · " + d.cameraError));
   }
   show("selfFilter", !!s.io);
@@ -1297,7 +1299,8 @@ function drawRunButton(run, s, a, direct, adjusting, teach) {
     a.busy ? "停止动作|Stop motion" :
     teach && a.real ? "返回工作空间规划|Plan in Workspace" :
     teach ? "发送示教姿态|Apply teaching pose" :
-    direct ? (s.dual ? "执行双臂|MoveJ" : "执行关节|MoveJ") : "执行路径|Run path";
+    direct ? (s.dual ? "执行双臂|MoveJ" : "执行关节|MoveJ") :
+    limxName(s) ? "执行 " + limxName(s) + "|Run" : "执行路径|Run path";
   if (run.dataset.label !== label) {
     run.dataset.label = label;
     setBi(run, label);
@@ -1385,6 +1388,11 @@ function drawLink(s) {
     if (a.real) {
       const note = get("isaacNote");
       setBi(note, teach ? "编辑后返回工作空间|Return to Workspace after editing" : a.busy && !a.planning && !adjusting ? "正在执行|Executing" : a.status === "lost" ? "点击顶栏重新连接|Reconnect from toolbar" : a.status !== "live" ? "等待真机反馈|Waiting for robot" :
+        s.sources.mobile?.control && !s.sources.writable ? "双臂只读|Arms read only" :
+        s.sources.mobile?.control && a.mode === "ST_HOLDING" ? "双臂已锁定，请核对主控状态|Arms held" :
+        s.sources.mobile?.control?.mode === "not_dev" ? "请核对主控开发模式|Check High Level Dev" :
+        s.sources.mobile?.control && !s.sources.mobile.control.ready ? "正在检查主控|Checking controller" :
+        s.sources.mobile?.control && !s.sources.mobile.control.armReady ? "平台指令执行中|Platform command in progress" :
         !s.sources.writable ? "只读连接|Read only" :
         a.busy ? "正在执行|Executing" :
         a.mode === "checking" ? "读取控制状态|Checking controller" :
@@ -1396,6 +1404,7 @@ function drawLink(s) {
         direct && a.mode === "ST_HOLDING" ? "控制器已锁定|Controller held" :
         direct && a.jointReady ? (s.dual ? "双臂角度直达|Both arms · Direct" :
           s.side === "left" ? "左臂角度直达|Left arm · Direct" : "右臂角度直达|Right arm · Direct") :
+        direct && a.inDev && s.sources.mobile ? "请退出预览|Exit preview" :
         direct && a.inDev ? "等待稳定反馈或退出预览|Wait for stable feedback or exit preview" :
         !direct && a.canPreset && jawOnDesk(s) ? "双臂预设可尝试先抬手复位|Use Prepare or Park to lift clear" :
         !direct && a.outsideLimits && a.canPreset ? "超出规划范围，可用双臂预设|Presets available" :
@@ -2405,6 +2414,7 @@ const toast = (msg) => {
 const show = (id, yes) => (get(id).hidden = !yes);
 const fmt = (v, n = 2) => Number(v.toFixed(n)).toString();
 const limxNote = s => s.linearReady ? "直线已有解，点击直线查看|MoveL ready · Select to preview" :
+  s.status === "ok" && s.dual ? "分臂预览 · 双臂同步下发|Separate previews · One dual-arm command" :
   s.status === "ok" ? "仅原厂规划 · Tron2 GUI 不检查碰撞|LimX only · No Tron2 GUI collision checks" :
   s.status === "no_ik" ? "原厂未找到逆解|" + limxName(s) + " · IK failed" :
   statusLabels[s.status] || "原厂规划中|LimX " + limxName(s);
@@ -2416,7 +2426,7 @@ function drawArmEditor(s) {
   raw("targetMode","movep").hidden = linear.hidden = !s.hasMoveP;
   if (linear.dataset.ready !== String(s.linearReady)) {
     linear.dataset.ready = String(s.linearReady);
-    setBi(linear, s.linearReady ? "直线有解|LimX MoveL ✓" : "直线|LimX MoveL");
+    setBi(linear, s.linearReady ? "MoveL|直线 ✓" : "MoveL|直线");
   }
   const editingJoints = !!goal && targetMode === "joints";
   show("targetSwitch", !!goal);
@@ -2935,7 +2945,10 @@ function draw(s) {
   if (s.notice === "teachLimits") toast("超出示教范围，保留原始关节目标|Outside teaching range · Joint target retained");
   if (s.notice === "noSurface") toast("未命中有效深度，请重新选点|No valid depth · Pick again");
   if (s.notice === "surfaceSet") toast("抓取点已移到可见表面 · 朝向不变|Surface selected · Orientation unchanged");
-  raw("align", "park").hidden = teach || s.dual || s.vision.inspect || s.program.current >= 0;
+  const useCurrent = !!limxName(s) && !teach && !s.vision.inspect && s.program.current < 0;
+  raw("align", "current").hidden = !useCurrent;
+  raw("align", "current").disabled = !!s.io?.busy || (s.io?.real && s.io.status !== "live");
+  raw("align", "park").hidden = useCurrent || teach || s.dual || s.vision.inspect || s.program.current >= 0;
   raw("align", "park").disabled = !!s.io?.busy;
   show("modes", !teach);
   show("actions", !teach);
@@ -3100,6 +3113,7 @@ const closePops = () => all(".popup").forEach((p) => (p.hidden = true));
 host.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || !state) return;
+  if (b.closest("#platformPanel,#platformTab")) return;
   const { key, val, dir } = b.dataset;
   const opened = key === "pop" && !get(val).hidden;
   closePops();
@@ -3110,7 +3124,7 @@ host.addEventListener("click", (e) => {
   switch (key) {
     case "targetMode":
       targetMode = val === "joints" ? "joints" : "pose";
-      if (val !== "joints" && state.hasMoveP) {
+      if (state.hasMoveP) {
         const method = val === "movep" || val === "movel" ? val : "studio";
         if (state.planner !== method) send("planner", method);
       }
@@ -3543,6 +3557,8 @@ document.addEventListener(
   },
   { capture: true, signal: lifecycle.signal },
 );
+let mobilePanel = null;
+/* MOBILE */
 /* CAMERA_EDIT */
 ws.binaryType = "arraybuffer";
 ws.onmessage = (event) => {
@@ -3567,9 +3583,18 @@ ws.onmessage = (event) => {
     }
     imagePacket(msg);
   }
-  else { draw(msg); videoEditor.sync(); }
+  else {
+    draw(msg);
+    videoEditor.sync();
+    const boot = document.getElementById("tron-boot");
+    if (boot) {
+      document.documentElement.classList.add("tron-ready");
+      boot.remove();
+    }
+  }
 };
 ws.onclose = () => {
+  mobilePanel?.disconnect();
   armDialog.close();
   show("armControl", false);
   get(state?.sources ? "connection" : "offline").innerHTML = bi("已断开，请刷新|Disconnected · Reload");

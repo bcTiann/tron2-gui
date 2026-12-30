@@ -159,7 +159,11 @@ class Viewport:
 
     @staticmethod
     def camera(camera, which, target):
-        if which == "home":
+        if which == "mobile":
+            camera.position = (1.77, 1.16, 0.19)
+            camera.look_at = (-0.11, 0.025, -0.40)
+            camera.up_direction = (0, 0, 1)
+        elif which == "home":
             camera.position = (1.26, 0.58, 0.31)
             camera.look_at = (0.16, 0, -0.26)
             camera.up_direction = (0, 0, 1)
