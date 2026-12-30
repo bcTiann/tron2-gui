@@ -135,7 +135,16 @@ mobilePanel = (() => {
     stopUnknown:"未确认底盘停止，请立即检查设备 · Check base",
     invalid:"参数无效 · Invalid input", travel:"超出设备行程 · Out of travel", duration:"时长无效 · Invalid duration",
   };
+  let layoutSet = false;
   function draw(d) {
+    if (!layoutSet && d.cameraAvailable && d.current === "robot") {
+      layoutSet = true;
+      if (!held && !panel.hidden) {
+        panel.hidden = true;
+        tab.classList.remove("active");
+        tab.setAttribute("aria-expanded", "false");
+      }
+    }
     if (d.generation !== source?.generation) {
       release();
       review = pending = null;
@@ -151,6 +160,8 @@ mobilePanel = (() => {
     const idle = active && !c.driving && !c.lifting && !pending;
     mode.textContent = !d.robotAvailable ? "离线预览 · Offline" : !connected ? "未连接 · Offline" :
       c.armBusy ? "上身操作中 · Busy" : m.unavailable ? "等待反馈 · Waiting" : !m.control ? "只读 · Read only" :
+      c.viewers > 1 ? "请只保留一个控制页面 · Close duplicate tabs (" + c.viewers + ")" :
+      c.mode==="unknown" ? "主控状态读取失败 · Status unavailable" :
       c.mode==="not_dev" ? "需上层开发者模式 · High Level Dev required" : !c.ready ? "检查设备 · Checking" :
       "已连接 · Connected";
     mode.classList.toggle("lit", !!active);

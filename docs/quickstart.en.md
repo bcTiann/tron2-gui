@@ -26,6 +26,8 @@ Replace `robot.local` with your controller address. This reads `sn` once from po
 
 To switch, disconnect, stop the launcher with Ctrl+C and rerun it on the new device. A running session never changes models automatically. The [optional profile file](hardware.md#profiles) maps exact IDs to local calibration, camera and preview settings. Use only trusted paths. The unified macOS launcher reads `~/.config/tron2-gui/robots.json` if present. On the CLI add `--profiles ~/.config/tron2-gui/robots.json` and use `uv run --locked --extra camera` for cameras. An unknown ID cannot inherit another robot's settings. Full control requires explicit `--enable-motion`. Isaac Lab uses the fixed configuration.
 
+For mobile RGB-D, run `uv run --locked --extra camera tron2-gui --detect --robot-host robot.local --camera-host user@camera.local` with SSH access to the camera computer. Select **Connect robot** for read-only images, point clouds, top views and fingertip profiles. [Compare camera mounts](studio-sources.md#mobile-rgbd) before relying on projections. Estimated and borrowed mounts are for preview only.
+
 ## Mobile dual arms
 
 Run `uv run --locked tron2-gui --mobile` for offline preview, or launch `Tron2-Mobile.command` on macOS. The launcher defaults to offline. Choose 2 for feedback, 3 for full B control or 4 for chassis and lift only. Set the controller address and full software ID for the following examples.

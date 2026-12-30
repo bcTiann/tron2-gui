@@ -149,6 +149,20 @@ class MobileCommands(TestCase):
                 self.control.ready(), sn == ID and mode == "developer_mode" and state == "ST_DEVED"
             )
 
+    def test_duplicate_tabs_reported_until_both_connections_close(self):
+        from tron2_pose_studio.reach.world import Scene
+
+        src = Sources(parse_options(FLAGS), Scene("robot", "arm", ()), Mock())
+        src.current = "robot"
+        fake = Mock(peers={"a": 1, "b": 2}, access={"a": True, "b": True})
+        fake.link.owner, fake.link.latest = "a", None
+        fake.link.mobile_control.state.return_value = {"mode": "dev", "ready": False}
+        for count, remove in [(2, fake.peers), (2, fake.access), (1, {})]:
+            control = src.state(fake)["mobile"]["control"]
+            self.assertEqual(control["viewers"], count)
+            self.assertEqual(control["mode"], "dev")
+            remove.pop("b", None)
+
     def test_wrong_owner_generation_and_extra_viewer(self):
         fake = Mock(peers={"a": 1, "b": 2}, access={"a": True, "b": True})
         fake.link.owner = "a"

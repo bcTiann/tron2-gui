@@ -162,6 +162,9 @@ def point_size(name, stride):
 class Vision:
     def __init__(self, args, cal, api, post):
         self.cal = cal
+        self.mount_options = getattr(cal, "preview_offsets", {})
+        self.mount_mode = "reference" if self.mount_options else None
+        self._sensor_views = {}
         self.volume = self.section_packet = None
         self.section_pose = (.4, .1, -.42, 1., 0.)
         self.volume_available = False
@@ -226,6 +229,7 @@ class Vision:
         self.packet = self.point = self.pose = None
         self.inspect = False
         self.views = {}
+        self._sensor_views = {}
         try:
             self.draw()
         finally:
@@ -259,12 +263,21 @@ class Vision:
             self.status = "loading"
             self.draw()
             return
-        self.views, images, self.pose = packet
-        self.serial += 1
-        self.remember(images)
+        self._sensor_views, images, self.pose = packet
+        self._project_live(images)
         self.status = "live"
         self.point = None
         self.draw(streaming=True)
+
+    def _project_live(self, images):
+        # Always start from the immutable capture frame, even when toggling a frozen image.
+        offsets = self.mount_options.get(self.mount_mode, {})
+        self.views = {
+            k: View(v.frame, v.transform @ offsets[k]) if k in offsets else v
+            for k, v in self._sensor_views.items()
+        }
+        self.serial += 1
+        self.remember(images)
 
     def start(self):
         if not (self.path or self.profile) or self.thread and self.thread.is_alive():
@@ -383,6 +396,16 @@ class Vision:
                 self.point = self.views[name].pick(x, y)
             finally:
                 self.draw()
+        elif command == "mounts" and self.real_cloud and self.packet and isinstance(value, str) and value in self.mount_options:
+            if self.mount_mode == value:
+                return
+            self.mount_mode = value
+            self.volume = self.section_packet = self.point = None
+            self._history = {}
+            self.depth_frames.clear()
+            self.cloud_frames.clear()
+            self._project_live(self.packet["images"])
+            self.draw()
         elif command == "eye" and value in NAMES:
             self.volume = self.section_packet = None
             if self.volume_available and (self.isaac or self.real_cloud):
@@ -590,6 +613,9 @@ class Vision:
             enhanced=self.enhanced,
             fused=self.volume is not None,
             realCloud=self.real_cloud,
+            mountPreview=dict(mode=self.mount_mode, source=self.cal.mount_source, options=list(self.mount_options))
+            if self.real_cloud and self.mount_mode else None,
+            nominal=self.real_cloud and bool(getattr(self.cal, 'nominal', False)),
             enabled=self.enabled,
             points=getattr(self, "n", 0),
             stride=self.stride,

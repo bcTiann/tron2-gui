@@ -80,3 +80,15 @@ uv run --locked --extra camera tron2-gui \
 ## 夹爪速度与力度 / Gripper speed and force
 
 在工作空间右侧或相机面板展开「速度 / 力度」。左右夹爪各自设置，两个指令的范围均为 0 到 100，默认均为 50。设置保存在当前页面，刷新后恢复默认值。改变设置本身不会发送动作，点闭合、打开或拖动开度时随目标一起发送。要对同一个闭合目标更改力度，调好后再点一次闭合。当前开度来自反馈，速度与力度显示指令值。力度没有牛顿单位。空载全开时，指令 100 对应的反馈可能约为 94 至 95。
+
+<a id="mobile-rgbd"></a>
+
+### 移动版 RGB-D / Mobile RGB-D
+
+B 型可在本机设备配置中单独指定 `camera_host`。连接真机时，GUI 通过 SSH 读取头部、双腕的 ROS 图像、深度、相机参数及同步关节角。没有本机标定包时，画面标为「估算外参」。切换相机来源可以单独核对各路投影。夹爪轮廓、俯视图、剖面和选点可能有厘米级偏差，精确定位前需实测安装外参。此模式不更改规划用的相机碰撞体。
+
+For a B controller, set `camera_host` in its local profile. The GUI uses live ROS CameraInfo and synchronized joint states. Without a matching calibration bundle, the view shows **Nominal mounts**. Projections and surface picks can be off by centimetres. Use a measured per-device calibration for precise positioning. For SSH multiplexing, set `TRON2_CAMERA_SOCKET` to the control socket for this camera host only.
+
+在 B 型本地配置里把 `preview_mounts_from` 设为同一配置文件中有标定包的 A 型完整编号，可以从相机栏上方对比借用外参与估算外参。如果左腕朝向相反，还可对比绕左腕光轴转 180° 的结果。切换会重新投影画面并清空旧点云历史，不会移动机器人或重算已选目标。比较时请勿凭借用外参直接执行抓取。
+
+For visual comparison, set `preview_mounts_from` in the mobile profile to a calibrated fixed-arm ID in the same profiles file. Only the three camera-to-parent transforms are borrowed. Live intrinsics, joint readings and the mobile model remain local. Switching clears the old cloud and reprojects the current frames. Existing targets stay in place.

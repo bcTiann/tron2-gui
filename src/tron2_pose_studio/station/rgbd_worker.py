@@ -78,10 +78,10 @@ def sample(name, channel, joints, last):
             rot=list(ext.rotation),
             trans=list(ext.translation),
         )
-        c = channel.get("color_info")
-        if c is not None:
-            meta.update(color_k=list(c.k), size=[c.width, c.height])
         raw = zlib.compress(depth.data, 1)
+    c = channel.get("color_info")
+    if c is not None:
+        meta.update(color_k=list(c.k), color_d=list(c.d), size=[c.width, c.height])
     meta["depth"] = len(raw)
     return meta, bytes(color.data) + raw
 

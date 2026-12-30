@@ -55,6 +55,7 @@ def select_robot(args):
             args.read_only = True
         args.studio_sources = True
 
+    args.mount_reference = None
     if args.profiles:
         if not (args.studio and args.robot_host and (args.enable_motion or args.enable_mobile or args.read_only)
                 and DEVICE.fullmatch(args.robot_id or "")):
@@ -66,6 +67,17 @@ def select_robot(args):
         # Only trusted local calibration and preview settings. Never import transport
         # identity, permissions or connection commands from a profile.
         for key, value in row.items():
+            if key == "preview_mounts_from":
+                if (not args.robot_id.startswith("DACH_TRON2B_") or not isinstance(value, str)
+                        or not DEVICE.fullmatch(value) or not value.startswith("DACH_TRON2A_")):
+                    raise ValueError("Mount preview needs a fixed-arm reference for a mobile robot")
+                reference = settings.get(value)
+                if not isinstance(reference, dict) or not all(
+                    isinstance(reference.get(k), str) and reference[k] for k in ("bundle", "calibration_root")
+                ):
+                    raise ValueError("Mount reference requires a calibrated profile")
+                args.mount_reference = (value, reference["bundle"], reference["calibration_root"])
+                continue
             if key not in ("bundle", "calibration_root", "camera_host", "planner_exec"):
                 raise ValueError(f"Unsupported profile option: {key}")
             if not isinstance(value, str) or not value.strip():
@@ -73,6 +85,8 @@ def select_robot(args):
             if getattr(args, key) is not None:
                 raise ValueError(f"Duplicate option in command and profile: {key}")
             setattr(args, key, value if key == "camera_host" else Path(value).expanduser())
+        if args.mount_reference and (args.bundle or not args.camera_host):
+            raise ValueError("Mount preview requires live cameras without a local bundle")
         args.studio_sources = True
 
     if args.enable_mobile and (args.robot_id or "").startswith("DACH_TRON2A_"):

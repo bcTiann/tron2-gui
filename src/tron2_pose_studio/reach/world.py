@@ -81,7 +81,7 @@ class Scene:
     def load(cls, xml, cal):
         mounts = []
         for side in SLICES:
-            if getattr(cal, "cameras", None):
+            if getattr(cal, "cameras", None) and not getattr(cal, "nominal", False):
                 optical = cal.cameras[side + "_wrist"].mount_cv
                 # D405 optical origin to case centre, CV axes.
                 center = optical[:3, 3] + optical[:3, :3] @ [0.009, 0, -0.0078]

@@ -53,6 +53,7 @@ uv run --locked tron2-gui --detect --robot-host robot.local
 | 离线规划、扫描可达空间 | 只需上述安装，初次下载需要网络 |
 | 读取真机关节和夹爪反馈 | 可达的主控地址、完整设备编号，使用只读模式 |
 | 移动版整机 | B 型主控及完整软件编号，整机用 `--mobile --enable-motion`，仅底盘与升降用 `--enable-mobile` |
+| 移动版三路 RGB-D 与点云 | 安装 `camera` 依赖并配置 `camera_host`。支持俯视图、指尖剖面与[外参对比](docs/studio-sources.md#mobile-rgbd)，估算或借用的外参仅供预览 |
 | 固定版双臂运动、三路 RGB-D 与点云 | 双臂运动需要匹配的标定目录和标定包。相机还需要 camera 依赖和相机电脑 SSH 权限 |
 | 接入 Isaac Lab 仿真 | Linux GPU 主机、SSH、RoboDojo 环境与资产、camera 依赖。自带三路虚拟相机，无需真机或标定包 |
 

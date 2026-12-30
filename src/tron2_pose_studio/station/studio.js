@@ -616,7 +616,7 @@ ${square("simulate", "dismiss", "关闭|Close", "close")}
 </div></div>
 <div id="toast" class="glass" hidden></div>
 </main>
-<div id="feedRail" hidden></div>
+<div id="feedRail" hidden><select id="mountSelect" aria-label="相机外参对比 · Compare camera mounts" hidden></select><small id="mountNote" hidden title="相机安装位姿尚未实测 · Camera mounts have not been calibrated">估算外参 · Nominal mounts</small></div>
 <aside>
 <div id="monitor" class="scroll" hidden>
 <section><h2>${bi("模拟执行|Simulated execution")}<span class="grow"></span><b id="simRate"></b></h2>
@@ -1388,6 +1388,8 @@ function drawLink(s) {
     if (a.real) {
       const note = get("isaacNote");
       setBi(note, teach ? "编辑后返回工作空间|Return to Workspace after editing" : a.busy && !a.planning && !adjusting ? "正在执行|Executing" : a.status === "lost" ? "点击顶栏重新连接|Reconnect from toolbar" : a.status !== "live" ? "等待真机反馈|Waiting for robot" :
+        s.sources.mobile?.control?.viewers > 1 ? "请只保留一个控制页面|Close duplicate GUI tabs" :
+        s.sources.mobile?.control?.mode === "unknown" ? "主控状态读取失败|Controller status unavailable" :
         s.sources.mobile?.control && !s.sources.writable ? "双臂只读|Arms read only" :
         s.sources.mobile?.control && a.mode === "ST_HOLDING" ? "双臂已锁定，请核对主控状态|Arms held" :
         s.sources.mobile?.control?.mode === "not_dev" ? "请核对主控开发模式|Check High Level Dev" :
@@ -1944,6 +1946,20 @@ function layoutFeeds(s) {
     }
   }
   feedRail.hidden = !visible;
+  const preview = s.vision.mountPreview, mounts = get("mountSelect");
+  get("mountNote").hidden = !s.vision.nominal || !!preview;
+  mounts.hidden = !preview;
+  if (preview) {
+    if (mounts.dataset.source !== preview.source) {
+      const id = preview.source.replace(/^DACH_TRON2A_/, "");
+      const labels = {nominal:"估算外参 · Nominal",reference:id+" 借用外参 · As is",left180:id+" 左腕转 180° · L flip"};
+      mounts.replaceChildren(...preview.options.map(k => new Option(labels[k], k)));
+      mounts.dataset.source = preview.source;
+      mounts.title = "仅供对比，未经本机标定 · Uncalibrated preview";
+      mounts.onchange = () => send("vision", ["mounts", mounts.value]);
+    }
+    if (mounts.value !== preview.mode) mounts.value = preview.mode;
+  }
   get("cloudEyes").hidden = !visible;
   if (get("feedSettings").hidden) {
     get("info").hidden = true;

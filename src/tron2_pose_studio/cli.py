@@ -290,8 +290,9 @@ def parse_options(argv=None):
             parser.error("Provide the exact controller ID for this workspace.")
     if bool(args.calibration_root) != bool(args.bundle):
         parser.error("Use --calibration-root and --bundle together.")
+    nominal = args.mobile and args.robot_id.startswith("DACH_TRON2B_") and args.studio_sources
     if args.camera_host and (
-        not args.bundle or not re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*", args.camera_host)
+        not (args.bundle or nominal) or not re.fullmatch(r"(?:[\w.]+@)?[\w][\w.-]*", args.camera_host)
     ):
         parser.error("--camera-host needs [user@]host and the device calibration options.")
     default_file = Path.home() / ".config" / "tron2-pose-studio" / f"{args.robot_id}.json"
@@ -322,6 +323,16 @@ def _model_files(args):
         assembly = Path(calibration.provenance["urdf"]["path"])
         if args.camera_host and not getattr(args, "studio_sources", False):
             camera = root / "sp_vision/configs/head_config.json"
+    elif args.camera_host and args.mobile:
+        from .mobile_cameras import MobileRig
+
+        calibration = MobileRig(vendor)
+        if getattr(args, "mount_reference", None):
+            source, bundle, root = args.mount_reference
+            calibration.add_reference(source, Tron2Calibration(bundle, root))
+            print(f"RGB-D · 借用外参 / Preview mounts from {source} · Live intrinsics", flush=True)
+        else:
+            print("RGB-D · 实时内参，估算安装外参 / Live intrinsics, nominal mounts", flush=True)
     elif getattr(args, "isaac_host", None) and args.offline:
         from .sim_camera import SimulationRig
 

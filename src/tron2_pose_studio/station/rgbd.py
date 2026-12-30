@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import shlex
 import struct
 import subprocess
@@ -34,8 +35,10 @@ if [ -r /opt/ros-bringup/fastdds_config.xml ]; then
     export FASTRTPS_DEFAULT_PROFILES_FILE=/opt/ros-bringup/fastdds_config.xml
 fi
 exec python3 -u -c """ + shlex.quote(worker)
+    socket = os.getenv("TRON2_CAMERA_SOCKET")
     return [
         "ssh",
+        *(["-S", socket] if socket else []),
         "-T",
         "-o",
         "BatchMode=yes",
@@ -154,14 +157,22 @@ def decode(cal, packet, stabilizer=None):
     if bgr is None:
         raise ValueError("Invalid RGB")
     h, w = bgr.shape[:2]
-    K = spec.matrix.copy()
-    if name != "head" and "color_k" in m and m["size"] == [w, h]:
+    distortion = spec.distortion
+    if getattr(cal, "nominal", False):
+        # Colour and depth do not necessarily share a lens or resolution.
+        K = np.asarray(m["color_k"], float).reshape(3, 3).copy()
+        if not np.isfinite(K).all() or min(K[0, 0], K[1, 1], *m["size"]) <= 0:
+            raise ValueError("Invalid live camera intrinsics")
+        K[:2] *= np.array([w, h])[:, None] / np.asarray(m["size"])[:, None]
+        distortion = m.get("color_d", ())
+    elif name != "head" and "color_k" in m and m["size"] == [w, h]:
         K = np.asarray(m["color_k"], float).reshape(3, 3)
     else:
+        K = spec.matrix.copy()
         K[:2] *= np.array([w, h])[:, None] / np.asarray(spec.size)[:, None]
     # Head colour is raw. Wrist colour is already rectified by the camera driver.
-    if name == "head" and np.any(spec.distortion):
-        maps = rectification((w, h), tuple(K.ravel()), tuple(spec.distortion))
+    if name == "head" and np.any(distortion):
+        maps = rectification((w, h), tuple(K.ravel()), tuple(distortion))
         bgr = cv2.remap(bgr, *maps, cv2.INTER_LINEAR)
         jpeg = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 87])[1]
     tr = cal.pose_cv(name, m["joints"])
@@ -263,6 +274,8 @@ class LiveRGBD:
                 filtering = self.enhanced
                 for filt in self.filters.values():
                     filt.reset()
+            if getattr(self.cal, "nominal", False):
+                batch = {k: v for k, v in batch.items() if "color_k" in v[0]}
             jobs = {k: pool.submit(decode, self.cal, v, self.filters[k] if filtering else None)
                     for k, v in batch.items()}
             # Join all camera jobs even if one decode fails. No native filter

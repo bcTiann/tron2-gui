@@ -269,6 +269,7 @@ class Sources:
             if self.args.enable_mobile:
                 controller = s.link.mobile_control
                 mobile["control"] = controller.state() if controller else {"ready": False}
+                mobile["control"]["viewers"] = max(len(s.access), len(s.peers))
                 if self.args.enable_motion:
                     mobile["control"]["armBusy"] = self.busy(s)
                     mobile["control"]["armReady"] = bool(

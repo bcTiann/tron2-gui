@@ -1,0 +1,81 @@
+"""Offline B camera integration. No SDK or SSH connection is opened."""
+
+from types import SimpleNamespace
+from unittest import TestCase, skipUnless
+
+import numpy as np
+
+from tron2_pose_studio import assets, cli
+from tron2_pose_studio.client import PROTOCOL_JOINT_NAMES
+from tron2_pose_studio.reach.world import Scene
+from tron2_pose_studio.station.rgbd import capture_pose, decode
+
+OPTIONS = [
+    "--studio", "--read-only", "--robot-host", "robot.invalid",
+    "--robot-id", "DACH_TRON2B_TEST", "--camera-host", "guest@camera.invalid",
+]
+CACHE = assets.CACHE.parent / assets.MOBILE_COMMIT
+
+
+class MobileCameras(TestCase):
+    def test_camera_does_not_grant_control(self):
+        args = cli.parse_options(OPTIONS)
+        self.assertTrue(args.mobile and args.studio_sources and args.read_only)
+        self.assertFalse(args.enable_motion or args.enable_mobile or args.bundle)
+
+    @skipUnless((CACHE / "DACH_TRON2B/urdf/robot_grasper.urdf").exists(), "B model not installed")
+    def test_mobile_live_intrinsics_and_named_joints(self):
+        import cv2
+
+        args = cli.parse_options(OPTIONS)
+        rig, assembly, vendor, _ = cli._model_files(args)
+        self.assertEqual(assembly, vendor)
+        plain = SimpleNamespace(provenance=rig.provenance)
+        self.assertEqual(Scene.load(args.collision_xml, plain), Scene.load(args.collision_xml, rig))
+        joints = dict.fromkeys(
+            (ros for cam in rig.cameras.values() for ros, _ in cam.ros_to_urdf), 0.
+        )
+        np.testing.assert_allclose(rig.pose_cv("head", joints)[:3, 2], [1, 0, 0], atol=1e-7)
+        joints.update(abad_L_Joint=.3, knee_R_Joint=-1., head_pitch_Joint=.6)
+        q = dict(zip(PROTOCOL_JOINT_NAMES, capture_pose(rig, joints), strict=True))
+        self.assertEqual(q["proximal_pitch_L_Joint"], .3)
+        self.assertEqual(q["elbow_R_Joint"], -1.)
+        self.assertLess(rig.pose_cv("head", joints)[2, 2], -.5)
+        jpeg = cv2.imencode(".jpg", np.zeros((24, 32, 3), np.uint8))[1].tobytes()
+        for name, pose in rig.camera_poses(q).items():
+            meta = dict(name=name, joints=joints, t=1, size=[64, 48], color_k=[40,0,30,0,42,22,0,0,1])
+            view, _ = decode(rig, (meta, jpeg, b""))
+            np.testing.assert_allclose(view.transform, pose, atol=1e-7)
+            np.testing.assert_allclose(view.frame.matrix, [[20,0,15], [0,21,11], [0,0,1]])
+
+    @skipUnless((CACHE / "DACH_TRON2B/urdf/robot_grasper.urdf").exists(), "B model not installed")
+    def test_reference_is_visual_only_and_switches_without_drift(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from tron2_pose_studio.station.vision import View, Vision
+
+        args = cli.parse_options(OPTIONS)
+        rig, _, _, _ = cli._model_files(args)
+        scene = Scene.load(args.collision_xml, rig)
+        source = "DACH_TRON2A_OTHER"
+        flip = np.diag([-1., -1., 1., 1.])
+        left = rig.cameras["left_wrist"]
+        ref = SimpleNamespace(provenance={"robot_accid": source}, cameras={
+            **rig.cameras, "left_wrist": replace(left, mount_cv=left.mount_cv @ flip)
+        })
+        with self.assertRaises(ValueError):
+            rig.add_reference("DACH_TRON2A_WRONG", ref)
+        rig.add_reference(source, ref)
+        self.assertEqual(scene, Scene.load(args.collision_xml, rig))
+        v = Vision(args, rig, Mock(), Mock())
+        v.remember = v.draw = Mock()
+        v.real_cloud = True
+        v.packet = {"images": {}}
+        v._sensor_views = {"left_wrist": View(None, left.mount_cv)}
+        v._project_live({})
+        for mode in ("left180", "nominal", "reference", "nominal"):
+            v.depth_frames.append("old")
+            v.action("mounts", mode)
+            self.assertFalse(v.depth_frames)
+            expected = left.mount_cv @ flip if mode == "reference" else left.mount_cv
+            np.testing.assert_allclose(v.views["left_wrist"].transform, expected, atol=1e-10)
