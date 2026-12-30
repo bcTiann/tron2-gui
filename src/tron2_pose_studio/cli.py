@@ -384,6 +384,10 @@ def run_workspace(args, server, calibration, assembly, vendor, camera=None):
 
     def stop(*_):
         nonlocal stopping
+        # uv may forward a signal already delivered to the whole foreground
+        # group. Event.set() holds a non-reentrant lock during notification.
+        if stopping:
+            return
         stopping = True
         wake.set()
         if studio is not None:

@@ -35,6 +35,29 @@ class WorkspaceLifecycle(TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.parse_options(["--offline", "--studio", "--idle-timeout", "-1"])
 
+    def test_forwarded_signal_during_wakeup_does_not_reenter_event_lock(self):
+        handlers = {}
+        server = Mock()
+        server.get_port.return_value = 8767
+        with (
+            patch.object(signal, "signal", side_effect=handlers.__setitem__),
+            patch.object(cli, "Event") as event,
+            patch.object(cli, "load_visual_urdf") as load,
+            redirect_stdout(io.StringIO()),
+        ):
+            wake = event.return_value
+
+            def forward_once():
+                if wake.set.call_count == 1:
+                    handlers[signal.SIGTERM]()
+
+            wake.set.side_effect = forward_once
+            wake.wait.side_effect = lambda timeout: handlers[signal.SIGTERM]() or True
+            args = cli.parse_options(["--studio", "--offline", "--no-browser"])
+            cli.run_workspace(args, server, None, None, None)
+            wake.set.assert_called_once_with()
+            load.assert_not_called()
+
     def station(self):
         s = Station.__new__(Station)
         s.server = Mock()
