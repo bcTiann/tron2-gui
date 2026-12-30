@@ -163,7 +163,9 @@ class Vision:
     def __init__(self, args, cal, api, post):
         self.cal = cal
         self.mount_options = getattr(cal, "preview_offsets", {})
-        self.mount_mode = "reference" if self.mount_options else None
+        self.mount_mode = None
+        if self.mount_options:
+            self.mount_mode = "left180" if "left180" in self.mount_options else "reference"
         self._sensor_views = {}
         self.volume = self.section_packet = None
         self.section_pose = (.4, .1, -.42, 1., 0.)

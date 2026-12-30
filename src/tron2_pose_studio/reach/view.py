@@ -7,6 +7,7 @@ import trimesh
 from scipy.spatial.transform import Rotation
 from viser.extras._urdf import _viser_name_from_frame
 
+from ..assets import wrist_cad
 from .world import CAM_SIZE, PLATE, World, samples
 
 COLORS = ((19, 173, 156), (255, 141, 45), (77, 127, 237), (162, 172, 189), (169, 103, 223))
@@ -28,9 +29,7 @@ def attachments(api, scene, urdf, calibrated):
     handles = []
     for letter, (center, quat) in zip("LR", scene.cameras):
         link = f"wrist_roll_{letter}_Link"
-        # TRON2B omits the combined wrist/camera CAD. Use the same case and
-        # plate envelopes as the collision model when that optional file is absent.
-        cad_path = Path(scene.xml).parent.parent / "meshes" / (link + "_cam.STL")
+        cad_path = wrist_cad(Path(scene.xml).parent.parent, link)
         pieces = trimesh.load(cad_path).split(only_watertight=False, repair=False) if cad_path.is_file() else ()
         plate = next((m for m in pieces if m.extents[0] > 0.1 and m.bounds[1, 0] > 0.09), None)
         case = next((m for m in pieces if m.bounds[0, 0] > 0.04 and len(m.faces) > 500), None)

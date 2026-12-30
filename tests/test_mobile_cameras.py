@@ -73,9 +73,36 @@ class MobileCameras(TestCase):
         v.packet = {"images": {}}
         v._sensor_views = {"left_wrist": View(None, left.mount_cv)}
         v._project_live({})
-        for mode in ("left180", "nominal", "reference", "nominal"):
+        self.assertEqual(v.mount_mode, "left180")
+        np.testing.assert_allclose(v.views["left_wrist"].transform, left.mount_cv, atol=1e-10)
+        for mode in ("reference", "left180", "nominal", "reference", "nominal"):
             v.depth_frames.append("old")
             v.action("mounts", mode)
             self.assertFalse(v.depth_frames)
             expected = left.mount_cv @ flip if mode == "reference" else left.mount_cv
             np.testing.assert_allclose(v.views["left_wrist"].transform, expected, atol=1e-10)
+
+    @skipUnless((CACHE / "DACH_TRON2B/urdf/robot_grasper.urdf").exists()
+                and all((assets.CACHE / name).exists() for name in assets.WRIST_CAD),
+                "Run tron2-gui --mobile --fetch-model first")
+    def test_mobile_wrist_meshes_match_the_fixed_arm_on_both_layers(self):
+        from unittest.mock import Mock, patch
+        from tron2_pose_studio.reach.view import attachments
+
+        args = cli.parse_options(OPTIONS)
+        rig, *_ = cli._model_files(args)
+        scene = Scene.load(args.collision_xml, rig)
+        api = Mock()
+        with patch("tron2_pose_studio.reach.view._viser_name_from_frame",
+                   side_effect=lambda graph, link, root: f"{root}/{link}"):
+            attachments(api, scene, Mock(), False)
+        calls = api.add_mesh_simple.call_args_list
+        self.assertEqual(len(calls), 8)
+        for call in calls:
+            name, vertices, faces = call.args
+            self.assertGreater(len(faces), 500, name)
+            self.assertGreater(vertices[:, 0].max(), .09, name)
+        for side in "LR":
+            link = f"wrist_roll_{side}_Link"
+            self.assertEqual(assets.wrist_cad(args.collision_xml.parent.parent, link),
+                             assets.wrist_cad(assets.CACHE, link))

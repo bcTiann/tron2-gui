@@ -35,15 +35,35 @@ def mobile_model():
     return directory
 
 
+WRIST_CAD = tuple(f"meshes/wrist_roll_{side}_Link_cam.STL" for side in "LR")
+
+
 def mobile_arms():
     """B arm chains with moving fingers, from the same release as DAM_TRON2B."""
     directory = CACHE.parent / MOBILE_COMMIT / "DACH_TRON2B"
     url = f"https://raw.githubusercontent.com/limxdynamics/tron2-robot-description/{MOBILE_COMMIT}/tron2b/DACH_TRON2B"
+    first_install = not (directory / "urdf/robot_grasper.urdf").is_file()
     _ensure_assets(directory, url, "mobile_arms.json", True)
+    # The B release omits the shared D405 assemblies. Cache only those two
+    # A meshes for display. A B-only offline installation can still start.
+    if first_install:
+        _ensure_assets(CACHE, URL, "assets.json", True, names=WRIST_CAD)
     return directory / "urdf/robot_grasper.urdf", directory / "xml/robot_grasper.xml"
 
 
-def _ensure_assets(directory, url, filename, fetch):
+def wrist_cad(directory, link):
+    name = f"meshes/{link}_cam.STL"
+    local = directory / name
+    if local.is_file() or directory != CACHE.parent / MOBILE_COMMIT / "DACH_TRON2B":
+        return local
+    shared = CACHE / name
+    if shared.is_file():
+        size, digest = json.loads((DATA / "assets.json").read_text())[name]
+        verify(shared.read_bytes(), size, digest, name)
+    return shared
+
+
+def _ensure_assets(directory, url, filename, fetch, *, names=None):
     manifest = json.loads((DATA / filename).read_text())
 
     def ensure(name):
@@ -74,4 +94,4 @@ def _ensure_assets(directory, url, filename, fetch):
             tmp.unlink(missing_ok=True)
 
     with ThreadPoolExecutor(max_workers=5) as pool:
-        list(pool.map(ensure, manifest))
+        list(pool.map(ensure, manifest if names is None else names))

@@ -1952,7 +1952,7 @@ function layoutFeeds(s) {
   if (preview) {
     if (mounts.dataset.source !== preview.source) {
       const id = preview.source.replace(/^DACH_TRON2A_/, "");
-      const labels = {nominal:"估算外参 · Nominal",reference:id+" 借用外参 · As is",left180:id+" 左腕转 180° · L flip"};
+      const labels = {nominal:"估算外参 · Nominal",reference:id+" 借用外参 · As is",left180:id+" 左腕校向 · Left 180°"};
       mounts.replaceChildren(...preview.options.map(k => new Option(labels[k], k)));
       mounts.dataset.source = preview.source;
       mounts.title = "仅供对比，未经本机标定 · Uncalibrated preview";

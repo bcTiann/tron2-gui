@@ -89,6 +89,6 @@ B 型可在本机设备配置中单独指定 `camera_host`。连接真机时，G
 
 For a B controller, set `camera_host` in its local profile. The GUI uses live ROS CameraInfo and synchronized joint states. Without a matching calibration bundle, the view shows **Nominal mounts**. Projections and surface picks can be off by centimetres. Use a measured per-device calibration for precise positioning. For SSH multiplexing, set `TRON2_CAMERA_SOCKET` to the control socket for this camera host only.
 
-在 B 型本地配置里把 `preview_mounts_from` 设为同一配置文件中有标定包的 A 型完整编号，可以从相机栏上方对比借用外参与估算外参。如果左腕朝向相反，还可对比绕左腕光轴转 180° 的结果。切换会重新投影画面并清空旧点云历史，不会移动机器人或重算已选目标。比较时请勿凭借用外参直接执行抓取。
+在 B 型本地配置里把 `preview_mounts_from` 设为同一配置文件中有标定包的 A 型完整编号，可以从相机栏上方对比借用外参与估算外参。借来的左腕外参与 B 型估算安装方向相反时，默认绕左腕光轴修正 180°，可选「借用外参」查看原值。两版共用原厂 D405 外壳和支架显示模型。切换会重新投影画面并清空旧点云历史，不会移动机器人或重算已选目标。比较时请勿凭借用外参直接执行抓取。
 
-For visual comparison, set `preview_mounts_from` in the mobile profile to a calibrated fixed-arm ID in the same profiles file. Only the three camera-to-parent transforms are borrowed. Live intrinsics, joint readings and the mobile model remain local. Switching clears the old cloud and reprojects the current frames. Existing targets stay in place.
+For visual comparison, set `preview_mounts_from` in the mobile profile to a calibrated fixed-arm ID in the same profiles file. Only the three camera-to-parent transforms are borrowed. When the borrowed left wrist orientation is reversed relative to the nominal B mount, the preview defaults to a 180° roll about the optical axis. Select “As is” for the original transforms. Both models use the same OEM D405 housing and bracket visuals. Live intrinsics, joint readings and the mobile model remain local. Switching clears the old cloud and reprojects the current frames. Existing targets stay in place.
