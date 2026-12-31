@@ -2,6 +2,7 @@
 
 import json
 import os
+import select
 import struct
 import subprocess
 import threading
@@ -10,6 +11,48 @@ import zlib
 from collections import deque
 
 CAMERAS = {"head": "top", "left_wrist": "left", "right_wrist": "right"}
+
+
+# Each credit covers at most one block. Keep the SSH/TCP backlog small even
+# when a single synchronized RGB-D sample is much larger than the Wi-Fi BDP.
+BLOCK = 32 * 1024
+
+
+class Window:
+    def __init__(self):
+        self.limit = 3
+
+    def update(self, rtt):
+        # Once per complete sample, with hysteresis to avoid chasing jitter.
+        if rtt > 0.025:
+            self.limit = max(2, self.limit - 1)
+        elif rtt < 0.010:
+            self.limit = min(8, self.limit + 1)
+
+    def send(self, out, packet, ack_fd=0):
+        pending = deque()
+        total = 0.0
+
+        def confirm():
+            if not select.select([ack_fd], [], [], 5)[0]:
+                raise TimeoutError("No RGB-D receiver acknowledgement")
+            if os.read(ack_fd, 1) != b"+":
+                raise EOFError("RGB-D receiver disconnected")
+            return time.monotonic() - pending.popleft()
+
+        data = memoryview(packet)
+        for offset in range(0, len(data), BLOCK):
+            if len(pending) >= self.limit:
+                total += confirm()
+            pending.append(time.monotonic())
+            out.write(data[offset:offset + BLOCK])
+            out.flush()
+        # Only sample the latest ROS messages after the Mac has this entire
+        # group. Never discard bytes in the middle of an RGB/depth pair.
+        while pending:
+            total += confirm()
+        if len(data) >= 2 * BLOCK:
+            self.update(total / ((len(data) + BLOCK - 1) // BLOCK))
 
 
 def stamp(msg):
@@ -149,6 +192,7 @@ def main():
     start = time.monotonic()
     next_service = start + 3
     sent = 0
+    window = Window() if os.environ.get("STUDIO_RGBD_ACK") == "1" else None
     try:
         while rclpy.ok():
             now = time.monotonic()
@@ -167,8 +211,12 @@ def main():
                     parts.append(data)
             if meta or now - sent > 0.35:
                 header = json.dumps(meta, allow_nan=False).encode()
-                out.write(struct.pack("!I", len(header)) + header + b"".join(parts))
-                out.flush()
+                payload = struct.pack("!I", len(header)) + header + b"".join(parts)
+                if window is None:  # Older Studio processes start workers with stdin closed.
+                    out.write(payload)
+                    out.flush()
+                else:
+                    window.send(out, payload)
                 sent = now
             time.sleep(max(0.001, 1 / 30 - (time.monotonic() - now)))
     finally:

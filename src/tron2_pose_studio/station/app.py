@@ -273,7 +273,7 @@ class Station:
         self.previous = None
         self.editors = set()
         self.dirty = False
-        self.scene = Scene.load(args.collision_xml, calibration)
+        self.scene = Scene.load(args.collision_xml, calibration, planning_urdf=getattr(args, "planning_urdf", None))
         if getattr(args, "mobile", False) and not args.robot_id.startswith("DACH_TRON2A_"):
             self.scene = replace(self.scene, retraction_mm=0, table_enabled=False)
         if self.isaac:
@@ -315,7 +315,7 @@ class Station:
             from .mount import MountVisual
 
             self.view.layers.update(table=False, grid=False, goal=args.enable_motion, ik=args.enable_motion)
-            self.mount = MountVisual(server.scene, args.mount_dir)
+            self.mount = MountVisual(server.scene, args.mount_dir, urdf)
             self.view.camera(server.initial_camera, "mobile", None)
         self.pool = ThreadPoolExecutor(2, thread_name_prefix="studio")
         self.edits = {k: camera_edit.EditHistory() for k in SLICES}
@@ -424,6 +424,7 @@ class Station:
         config = {
             "variant": "A" if self.link.args.robot_id.startswith("DACH_TRON2A_") or not self.mount else "B",
             "platform": bool(self.mount),
+            "liftTravel": self.mount.travel if self.mount else None,
             "sectionWorker": (WEB / "section_worker.js").read_text(),
             "endpoint": f"ws://127.0.0.1:{self.socket_port}/{uid}/{token}",
             "css": (WEB / "studio.css").read_text() + (WEB / "camera_edit.css").read_text()
@@ -1225,6 +1226,19 @@ class Station:
                 h.anchor = None
 
     def _apply(self, key, v, uid):
+        if key == "view" and isinstance(v, list) and len(v) == 3 and v[0] == "liftTarget":
+            if self.mount and self.sources and uid in self.peers and v[1] == self.sources.generation:
+                client = self.server.get_clients().get(int(uid))
+                if client:
+                    height = None if v[2] is None else finite(v[2], 0, 1e6)
+                    self.mount.preview(client, uid, v[1], height, self.view.urdf)
+            return
+        if key in ("leave", "viewerLeft") and getattr(self, "mount", None):
+            viewer = v[0] if key == "leave" else v
+            if key == "viewerLeft":
+                self.mount.previews.pop(viewer, None)
+            elif viewer in self.mount.previews and self.peers.get(viewer) is v[1]:
+                self.mount.previews[viewer].hide()
         if key == "view" and isinstance(v, list) and len(v) == 2 and v[0] == "overhead":
             if uid in self.peers and v[1] is True:
                 self.overhead_clients.add(uid)
@@ -1914,10 +1928,17 @@ class Station:
                 simulated = self.isaac.pose
             if self.mount:
                 data = feedback.mobile if feedback and feedback.fresh() else None
+                if self.sources and self.sources.current == "none":
+                    self.mount.lower.position = (0, 0, 0)
                 self.mount.update((data or {}).get("lift"), self.view.layers["robot"])
             self.view.context(
                 self.scene, self.side, self.teach, self.selected, feedback.pose if feedback else simulated
             )
+            if self.mount and self.mount.previews:
+                self.mount.draw_previews(
+                    self.sources.generation, self.sources.current == "none", (data or {}).get("lift"),
+                    self.view.rendered[self.view.robot], self.view.layers["robot"],
+                )
             observing = self.vision.inspect and self.vision.pose is not None
             self.view.target(
                 t,

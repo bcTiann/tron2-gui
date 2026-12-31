@@ -6,6 +6,8 @@ from time import monotonic, time
 
 from websocket import WebSocketException
 
+from .handoff import local_drive_guard, operator_token, stop_sender
+
 LIFT = "request_get_lifter_position"
 BASE = "request_chassis_state"
 
@@ -148,6 +150,11 @@ class MobileControl:
         self.zero_requested = False
         self.result = ""
         self.serial = 0
+        self.drive_guard = None
+        self.can_pair = bool(operator_token(getattr(args, "robot_id", None)))
+        self.paired = self.can_pair
+        self.sender_status = ""
+        self.waiting = False
 
     def check_mode(self):
         from .trial import controller_info
@@ -184,7 +191,7 @@ class MobileControl:
         with self.lock:
             return bool(
                 self.ready() and not self.held and not self.pending
-                and not self.driving and not self.lifting and not self.zero_requested
+                and not self.driving and not self.lifting and not self.zero_requested and not self.waiting
             )
 
     def state(self):
@@ -196,6 +203,11 @@ class MobileControl:
                 "lifting": self.lifting,
                 "result": self.result,
                 "serial": self.serial,
+                "canPair": self.can_pair,
+                "paired": self.paired,
+                "sender": self.sender_status,
+                "taking": self.waiting,
+                "stopping": self.zero_requested,
             }
 
     def _clear_commands(self):
@@ -206,11 +218,56 @@ class MobileControl:
         with self.lock:
             self._clear_commands()
 
+    def _interrupt(self):
+        # Called under self.lock. A slow or missing bridge never delays SDK zero.
+        if not self.paired or self.waiting:
+            return
+        self.waiting = self.zero_requested = True
+        self.sender_status = "waiting"
+
+        def request():
+            confirmed = stop_sender(self.args.robot_id)
+            guard = None
+            if confirmed is not False:
+                try:
+                    guard = local_drive_guard(self.args.robot_id)
+                    confirmed = confirmed or guard is not None
+                except OSError:
+                    confirmed = False
+            with self.lock:
+                if guard is not None:
+                    if self.held and self.ready():
+                        self.drive_guard = guard
+                    else:
+                        guard.close()
+                        self.held = None
+                self.waiting = False
+                self.sender_status = "idle" if confirmed else "unconfirmed"
+                if not confirmed:
+                    self.held = None
+                # Also stop after any automatic packet already in flight.
+                if self.ready():
+                    self.zero_requested = True
+                self.wake.set()
+
+        Thread(target=request, name="chassis-stop", daemon=True).start()
+
     def handle(self, message):
         if not isinstance(message, dict):
             return
         op = message.get("op")
         with self.lock:
+            if op == "stop":
+                self.held = self.pending = None
+                if self.ready():
+                    self.zero_requested = True
+                    self._interrupt()
+                elif self.paired:
+                    self._interrupt()
+                    self.zero_requested = self.driving
+                    self.result = "localStop"
+                self.wake.set()
+                return
             if op == "cancel" or not self.ready():
                 self._clear_commands()
                 return
@@ -223,14 +280,7 @@ class MobileControl:
             if type(stamp) is not int or abs(int(time() * 1000) - stamp) > LEASE * 1000:
                 self._clear_commands()
                 return
-            if self.lifting or self.pending:
-                return
-            if op == "stop":
-                self.held = None
-                self.zero_requested = True
-                self.wake.set()
-                return
-            if self.zero_requested:
+            if ((self.zero_requested or self.waiting) and op != "renew") or self.lifting or self.pending:
                 return
             if op not in ("drive", "position", "velocity", "renew"):
                 return
@@ -255,6 +305,7 @@ class MobileControl:
                 return
             self.result = ""
             if title == DRIVE:
+                self._interrupt()
                 self.held = (data, monotonic() + LEASE)
             else:
                 self.pending = (title, data, monotonic() + LEASE)
@@ -288,11 +339,18 @@ class MobileControl:
                     ):
                         self._clear_commands()
                         self.result = "stale"
-                    if self.held:
+                    if self.drive_guard is not None and not self.held and not self.driving and not self.zero_requested:
+                        self.drive_guard.close()
+                        self.drive_guard = None
+                    if self.waiting and not self.zero_requested:
+                        continue
+                    if self.zero_requested:
+                        title, data = DRIVE, ZERO
+                    elif self.held:
                         title, data = DRIVE, self.held[0]
                         self.driving = True
-                    elif self.driving or self.zero_requested:
-                        self.zero_requested = False
+                    elif self.driving:
+                        self.zero_requested = True
                         title, data = DRIVE, ZERO
                     elif self.pending:
                         title, data, until = self.pending
@@ -310,7 +368,14 @@ class MobileControl:
                         if title != DRIVE:
                             self.result = "accepted"
                         elif data is ZERO:
-                            self.driving = False
+                            self.driving = self.zero_requested = False
+                            if not self.held and self.drive_guard is not None:
+                                self.drive_guard.close()
+                                self.drive_guard = None
+                            if self.result in ("stopUnknown", "localStop"):
+                                self.result = ""
+                            if self.waiting or self.held:
+                                self.wake.set()
                 except (
                     RuntimeError,
                     OSError,
@@ -328,7 +393,7 @@ class MobileControl:
                             else (str(exc)[:80] if isinstance(exc, ValueError) else "unknown")
                         )
                         if data is ZERO:
-                            self.driving = False
+                            self.driving = self.zero_requested = False
                 finally:
                     if title != DRIVE:
                         with self.lock:
@@ -336,7 +401,7 @@ class MobileControl:
                 if self.driving:
                     timeout = max(0.0, started + 0.025 - monotonic())
         finally:
-            if self.driving:
+            if self.driving or self.zero_requested:
                 try:
                     self.call(client, DRIVE, ZERO, 0.2)
                 except (
@@ -352,3 +417,6 @@ class MobileControl:
                 finally:
                     self.driving = False
             self.cancel_input()
+            if self.drive_guard is not None:
+                self.drive_guard.close()
+                self.drive_guard = None

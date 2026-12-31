@@ -30,6 +30,9 @@ class MobileCameras(TestCase):
         args = cli.parse_options(OPTIONS)
         rig, assembly, vendor, _ = cli._model_files(args)
         self.assertEqual(assembly, vendor)
+        custom = SimpleNamespace(provenance={"urdf": {"path": "camera-only.urdf"}})
+        scene = Scene.load(args.collision_xml, custom, planning_urdf=args.planning_urdf)
+        self.assertEqual(scene.urdf, str(vendor))
         plain = SimpleNamespace(provenance=rig.provenance)
         self.assertEqual(Scene.load(args.collision_xml, plain), Scene.load(args.collision_xml, rig))
         joints = dict.fromkeys(
@@ -81,6 +84,23 @@ class MobileCameras(TestCase):
             self.assertFalse(v.depth_frames)
             expected = left.mount_cv @ flip if mode == "reference" else left.mount_cv
             np.testing.assert_allclose(v.views["left_wrist"].transform, expected, atol=1e-10)
+
+        from scipy.spatial.transform import Rotation
+
+        right = rig.cameras["right_wrist"].mount_cv
+        rig.add_reference(source, ref, right_pitch_deg=12.5)
+        adjusted = Vision(args, rig, Mock(), Mock())
+        self.assertEqual(adjusted.mount_mode, "adjusted")
+        self.assertEqual(scene, Scene.load(args.collision_xml, rig))
+        original = rig.preview_offsets["left180"]
+        offsets = rig.preview_offsets["adjusted"]
+        for key in ("head", "left_wrist"):
+            np.testing.assert_array_equal(offsets[key], original[key])
+        np.testing.assert_allclose(original["right_wrist"], np.eye(4), atol=1e-10)
+        predicted = right @ offsets["right_wrist"]
+        np.testing.assert_allclose(predicted[:3, 3], right[:3, 3], atol=1e-10)
+        expected_rotation = right[:3, :3] @ Rotation.from_euler("x", 12.5, degrees=True).as_matrix()
+        np.testing.assert_allclose(predicted[:3, :3], expected_rotation, atol=1e-10)
 
     @skipUnless((CACHE / "DACH_TRON2B/urdf/robot_grasper.urdf").exists()
                 and all((assets.CACHE / name).exists() for name in assets.WRIST_CAD),

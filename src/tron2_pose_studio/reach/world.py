@@ -78,7 +78,7 @@ class Scene:
         return ((u >= x0) & (u <= x1), (v >= y0) & (v <= y1), (z >= 0) & self.table_enabled)
 
     @classmethod
-    def load(cls, xml, cal):
+    def load(cls, xml, cal, *, planning_urdf=None):
         mounts = []
         for side in SLICES:
             if getattr(cal, "cameras", None) and not getattr(cal, "nominal", False):
@@ -90,7 +90,7 @@ class Scene:
                 center = (0.073195, 0.0, -0.089676)
                 rotation = Rotation.from_euler("y", 15, degrees=True).as_matrix()
             mounts.append((tuple(center), tuple(quat(rotation))))
-        return cls(str(xml), str(cal.provenance["urdf"]["path"]), tuple(mounts))
+        return cls(str(xml), str(planning_urdf or cal.provenance["urdf"]["path"]), tuple(mounts))
 
 
 @dataclass(frozen=True)

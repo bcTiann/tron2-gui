@@ -1,6 +1,7 @@
 """Resolve a workspace before loading any geometry or opening the SDK."""
 
 import json
+import math
 import re
 import urllib.request
 from http.client import HTTPException
@@ -56,6 +57,7 @@ def select_robot(args):
         args.studio_sources = True
 
     args.mount_reference = None
+    args.preview_right_pitch_deg = 0.0
     if args.profiles:
         if not (args.studio and args.robot_host and (args.enable_motion or args.enable_mobile or args.read_only)
                 and DEVICE.fullmatch(args.robot_id or "")):
@@ -67,6 +69,11 @@ def select_robot(args):
         # Only trusted local calibration and preview settings. Never import transport
         # identity, permissions or connection commands from a profile.
         for key, value in row.items():
+            if key == "preview_right_pitch_deg":
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    raise ValueError("Right wrist preview pitch must be a finite number in degrees")
+                args.preview_right_pitch_deg = value
+                continue
             if key == "preview_mounts_from":
                 if (not args.robot_id.startswith("DACH_TRON2B_") or not isinstance(value, str)
                         or not DEVICE.fullmatch(value) or not value.startswith("DACH_TRON2A_")):
@@ -85,6 +92,8 @@ def select_robot(args):
             if getattr(args, key) is not None:
                 raise ValueError(f"Duplicate option in command and profile: {key}")
             setattr(args, key, value if key == "camera_host" else Path(value).expanduser())
+        if "preview_right_pitch_deg" in row and not args.mount_reference:
+            raise ValueError("Right wrist preview pitch requires preview_mounts_from")
         if args.mount_reference and (args.bundle or not args.camera_host):
             raise ValueError("Mount preview requires live cameras without a local bundle")
         args.studio_sources = True

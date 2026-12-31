@@ -220,7 +220,7 @@ def main():
     )
     require(not live or sys.stdin.isatty(), "Operator terminal required")
     calibration, _, _ = models(args)
-    scene = Scene.load(args.collision_xml, calibration)
+    scene = Scene.load(args.collision_xml, calibration, planning_urdf=getattr(args, "planning_urdf", None))
     plan = json.loads(options.proposal.read_bytes())
     client = (TrialClient if live else Observer)(
         args.robot_host, args.robot_port, args.robot_id, timeout_sec=2

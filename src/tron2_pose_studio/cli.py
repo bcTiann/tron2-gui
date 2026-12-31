@@ -308,6 +308,9 @@ def _model_files(args):
     directory = args.model_dir.expanduser() if args.model_dir else assets.CACHE
     if getattr(args, "mobile", False) and not args.robot_id.startswith("DACH_TRON2A_"):
         vendor, args.collision_xml = assets.mobile_arms()
+        # The camera assembly may contain calibrated link offsets. Solve with
+        # the arm URDF paired with the collision XML, in the same base frame.
+        args.planning_urdf = vendor
         print(f"Verified DACH_TRON2B arm model · {vendor.parent.parent}", flush=True)
     else:
         print(f"Verifying DACH_TRON2A model · {directory}", flush=True)
@@ -329,7 +332,9 @@ def _model_files(args):
         calibration = MobileRig(vendor)
         if getattr(args, "mount_reference", None):
             source, bundle, root = args.mount_reference
-            calibration.add_reference(source, Tron2Calibration(bundle, root))
+            calibration.add_reference(
+                source, Tron2Calibration(bundle, root), right_pitch_deg=args.preview_right_pitch_deg
+            )
             print(f"RGB-D · 借用外参 / Preview mounts from {source} · Live intrinsics", flush=True)
         else:
             print("RGB-D · 实时内参，估算安装外参 / Live intrinsics, nominal mounts", flush=True)

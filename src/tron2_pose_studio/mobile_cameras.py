@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from threading import Lock
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 from yourdfpy import URDF
 
 from .calibration import CameraKinematics
@@ -46,7 +47,7 @@ class MobileRig(CameraKinematics):
             mapping = tuple(zip(ros + list(arm[4:]), arm, strict=True))
             self.cameras[key] = Mount(f"wrist_roll_{letter}_Link", wrist.copy(), mapping)
 
-    def add_reference(self, source, reference):
+    def add_reference(self, source, reference, *, right_pitch_deg=0.0):
         """Optical transforms only. Keep this robot's FK, feedback and collision model."""
         if reference.provenance["robot_accid"] != source:
             raise ValueError("Camera mount reference does not match the source profile")
@@ -62,6 +63,18 @@ class MobileRig(CameraKinematics):
             self.preview_offsets["left180"] = {
                 **delta, "left_wrist": delta["left_wrist"] @ np.diag([-1., -1., 1., 1.])
             }
+
+        self.preview_default = "left180" if "left180" in self.preview_offsets else "reference"
+        self.right_pitch_deg = right_pitch_deg
+        if right_pitch_deg:
+            # Postmultiply in the optical frame to keep the camera centre fixed.
+            pitch = np.eye(4)
+            pitch[:3, :3] = Rotation.from_euler("x", right_pitch_deg, degrees=True).as_matrix()
+            previous = self.preview_offsets[self.preview_default]
+            self.preview_offsets["adjusted"] = {
+                **previous, "right_wrist": previous["right_wrist"] @ pitch
+            }
+            self.preview_default = "adjusted"
 
     def pose_cv(self, name, joints):
         spec = self.cameras[name]

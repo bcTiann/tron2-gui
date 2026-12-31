@@ -39,7 +39,7 @@ class ReachPanel:
         self.s = studio
         self.lock = studio.lock
         self.folder = studio.args.reach_cache
-        self.base = Scene.load(studio.args.collision_xml, studio.calibration)
+        self.base = Scene.load(studio.args.collision_xml, studio.calibration, planning_urdf=getattr(studio.args, "planning_urdf", None))
         self.record = studio.args.record
         self.last_end = None
         self.reading = False

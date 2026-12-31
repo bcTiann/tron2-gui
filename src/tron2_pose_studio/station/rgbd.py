@@ -19,6 +19,7 @@ import numpy as np
 
 from ..client import PROTOCOL_JOINT_NAMES
 from .depth_history import Stabilizer
+from .rgbd_worker import BLOCK
 from .vision import NAMES, View
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ export ROS_DOMAIN_ID=0
 if [ -r /opt/ros-bringup/fastdds_config.xml ]; then
     export FASTRTPS_DEFAULT_PROFILES_FILE=/opt/ros-bringup/fastdds_config.xml
 fi
+export STUDIO_RGBD_ACK=1
 exec python3 -u -c """ + shlex.quote(worker)
     socket = os.getenv("TRON2_CAMERA_SOCKET")
     return [
@@ -58,6 +60,36 @@ def read(pipe, n):
     if len(data) != n:
         raise EOFError("Camera connection ended")
     return data
+
+
+class AcknowledgedReader:
+    """Return one credit per full block and one for any final partial block."""
+
+    def __init__(self, pipe, feedback):
+        self.pipe, self.feedback = pipe, feedback
+        self.used = 0
+
+    def confirm(self):
+        if self.used:
+            self.feedback.write(b"+")
+            self.feedback.flush()
+            self.used = 0
+
+    def read(self, n):
+        chunks = []
+        while n:
+            size = min(n, BLOCK - self.used)
+            chunks.append(read(self.pipe, size))
+            self.used += size
+            n -= size
+            if self.used == BLOCK:
+                self.confirm()
+        return b"".join(chunks)
+
+    def next_packet(self):
+        packets = receive(self)
+        self.confirm()
+        return packets
 
 
 def receive(pipe):
@@ -239,10 +271,11 @@ class LiveRGBD:
             value, self.latest = self.latest, None
         return value
 
-    def reader(self, pipe, ended):
+    def reader(self, proc, ended):
+        stream = AcknowledgedReader(proc.stdout, proc.stdin)
         try:
             while not self.stop.is_set():
-                packets = receive(pipe)
+                packets = stream.next_packet()
                 with self.lock:
                     self.incoming.update(packets)
                     self.ready.set()
@@ -256,7 +289,7 @@ class LiveRGBD:
         ended = Event()
         self.incoming = {}
         self.ready.clear()
-        Thread(target=self.reader, args=(proc.stdout, ended), daemon=True).start()
+        Thread(target=self.reader, args=(proc, ended), daemon=True).start()
         for filt in self.filters.values():
             filt.reset()
         filtering = self.enhanced
@@ -312,7 +345,7 @@ class LiveRGBD:
             while not self.stop.is_set():
                 try:
                     with subprocess.Popen(
-                        command(self.host), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+                        command(self.host), stdin=subprocess.PIPE, stdout=subprocess.PIPE
                     ) as proc:
                         self.process = proc
                         try:

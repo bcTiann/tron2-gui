@@ -6,6 +6,7 @@ from io import StringIO
 from queue import Queue
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -180,3 +181,29 @@ class MobileGeometry(TestCase):
         for points, faces in geometry(root).values():
             self.assertGreater(len(points), 0)
             self.assertGreater(len(faces), 0)
+
+        from tron2_pose_studio.station.mount import MountVisual
+
+        client = Mock()
+        client.scene.add_frame.side_effect = lambda name, **opts: SimpleNamespace(name=name, **opts)
+        mount = MountVisual(client.scene, root, urdf)
+        pose = (0.0,) * 16 + (50, 50)
+        before = urdf.cfg.copy()
+        mount.preview(client, "one", 7, 350, urdf)
+        mount.preview(client, "two", 7, 500, urdf)
+        data = dict(status="ok", mm=450, travel=610)
+        mount.update(data, True)
+        mount.draw_previews(7, False, data, pose, True)
+        a, b = mount.previews.values()
+        self.assertEqual(a.root.position, (0, 0, -0.1))
+        self.assertEqual(b.root.position, (0, 0, 0.05))
+        self.assertEqual(mount.lower.position, (0, 0, 0.16))
+        self.assertTrue((urdf.cfg == before).all())
+        mount.draw_previews(7, False, dict(data, mm=350), pose, True)
+        self.assertFalse(a.root.visible)
+        self.assertTrue(b.root.visible)
+        mount.draw_previews(7, False, {"status": "empty"}, pose, True)
+        self.assertFalse(b.root.visible)
+        mount.preview(client, "one", 7, 400, urdf)
+        mount.draw_previews(8, False, data, pose, True)
+        self.assertIsNone(a.target)

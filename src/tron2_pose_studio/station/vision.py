@@ -163,9 +163,7 @@ class Vision:
     def __init__(self, args, cal, api, post):
         self.cal = cal
         self.mount_options = getattr(cal, "preview_offsets", {})
-        self.mount_mode = None
-        if self.mount_options:
-            self.mount_mode = "left180" if "left180" in self.mount_options else "reference"
+        self.mount_mode = cal.preview_default if self.mount_options else None
         self._sensor_views = {}
         self.volume = self.section_packet = None
         self.section_pose = (.4, .1, -.42, 1., 0.)
@@ -615,7 +613,10 @@ class Vision:
             enhanced=self.enhanced,
             fused=self.volume is not None,
             realCloud=self.real_cloud,
-            mountPreview=dict(mode=self.mount_mode, source=self.cal.mount_source, options=list(self.mount_options))
+            mountPreview=dict(
+                mode=self.mount_mode, source=self.cal.mount_source, options=list(self.mount_options),
+                rightPitchDeg=self.cal.right_pitch_deg,
+            )
             if self.real_cloud and self.mount_mode else None,
             nominal=self.real_cloud and bool(getattr(self.cal, 'nominal', False)),
             enabled=self.enabled,

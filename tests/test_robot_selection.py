@@ -51,6 +51,22 @@ class RobotSelection(TestCase):
         self.reject("--enable-mobile", *HOST, "--robot-id", A)
         info.assert_not_called()
 
+    def test_preview_pitch_is_local_to_the_borrowing_profile(self):
+        with TemporaryDirectory() as directory:
+            settings = Path(directory) / "robots.json"
+            flags = ["--profiles", str(settings), "--read-only", *HOST, "--robot-id"]
+            rows = {
+                A: {"bundle": "arm.json", "calibration_root": ".", "camera_host": "cam"},
+                B: {"camera_host": "cam", "preview_mounts_from": A, "preview_right_pitch_deg": 12.5},
+            }
+            settings.write_text(json.dumps(rows))
+            self.assertEqual(self.options(*flags, B).preview_right_pitch_deg, 12.5)
+            self.assertEqual(self.options(*flags, A).preview_right_pitch_deg, 0)
+            for value in (True, "12.5", float("nan")):
+                rows[B]["preview_right_pitch_deg"] = value
+                settings.write_text(json.dumps(rows))
+                self.reject(*flags, B)
+
     @patch("tron2_pose_studio.robot.controller_info")
     def test_rejects_unrecognized_or_changed_identity(self, info):
         for data in ({}, {"sn": "DACH_TRON2C_OTHER"}, {"sn": None}, {"sn": B + "/path"}):

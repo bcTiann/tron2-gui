@@ -12,10 +12,15 @@ from ..reach.world import World, quat, samples
 GOLD = (255, 192, 41)
 
 
-def render(model, q, openings):
+def joint_values(q, openings):
     joints = dict(zip(PROTOCOL_JOINT_NAMES, q, strict=True))
     for side, opening in zip("LR", openings, strict=True):
         joints[f"grasper_{side}_drive_Joint"] = drive_from_opening(opening / 100)
+    return joints
+
+
+def render(model, q, openings):
+    joints = joint_values(q, openings)
     model.update_cfg(np.array([joints.get(j, 0.0) for j in model.get_actuated_joint_names()]))
 
 

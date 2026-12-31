@@ -1950,11 +1950,14 @@ function layoutFeeds(s) {
   get("mountNote").hidden = !s.vision.nominal || !!preview;
   mounts.hidden = !preview;
   if (preview) {
-    if (mounts.dataset.source !== preview.source) {
+    const revision = JSON.stringify([preview.source, preview.options, preview.rightPitchDeg]);
+    if (mounts.dataset.source !== revision) {
       const id = preview.source.replace(/^DACH_TRON2A_/, "");
       const labels = {nominal:"估算外参 · Nominal",reference:id+" 借用外参 · As is",left180:id+" 左腕校向 · Left 180°"};
+      const pitch = (preview.rightPitchDeg > 0 ? "+" : "") + preview.rightPitchDeg + "°";
+      labels.adjusted = "右腕修正 · Right " + pitch;
       mounts.replaceChildren(...preview.options.map(k => new Option(labels[k], k)));
-      mounts.dataset.source = preview.source;
+      mounts.dataset.source = revision;
       mounts.title = "仅供对比，未经本机标定 · Uncalibrated preview";
       mounts.onchange = () => send("vision", ["mounts", mounts.value]);
     }
@@ -3129,7 +3132,7 @@ const closePops = () => all(".popup").forEach((p) => (p.hidden = true));
 host.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || !state) return;
-  if (b.closest("#platformPanel,#platformTab")) return;
+  if (b.closest("#platformPanel,#platformTab,#pfStopBase")) return;
   const { key, val, dir } = b.dataset;
   const opened = key === "pop" && !get(val).hidden;
   closePops();
