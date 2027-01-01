@@ -634,6 +634,7 @@ ${quickDock}
 <details id="presetMenu"><summary>双臂预设 ${icon("down")}</summary>
 <div class="buttons" id="simPresets">
 ${button("isaac", "prepare", "双臂待命|Prepare")}
+${button("isaac", "shelf", "货架待命|Prepare Shelf")}
 ${button("isaac", "park", "双臂下垂|Park")}
 </div>
 </details></div>
@@ -1380,6 +1381,7 @@ function drawLink(s) {
     const adjusting = !a.armRunning && Object.keys(a.quick).length > 0;
     const direct = a.real && !teach && s.status === "joint_target";
     for (const button of all("#simPresets button")) {
+      if (button.dataset.val === "shelf") button.hidden = !a.shelfEnabled;
       button.disabled = !(a.real ? a.canPreset : a.canAdjust) || a.busy;
       button.classList.toggle("active", a.preset === button.dataset.val);
     }
@@ -2792,7 +2794,7 @@ const armDialog = get("armConfirm");
 armDialog.addEventListener("close", () => {
   if (armToken) {
     dismissedToken = armToken;
-    if (state.sources) send("isaac", ["cancelExit", armToken]);
+    if (state.sources) send("isaac", [armDialog.dataset.action === "shelf" ? "cancelShelf" : "cancelExit", armToken]);
     else send("robotPath", "cancel");
   }
   armToken = null;
@@ -2800,7 +2802,7 @@ armDialog.addEventListener("close", () => {
 function drawArm(s) {
   const m = s.robotPath;
   show("armControl", !!m && !s.dual && s.page === "workspace" && s.profile === "current");
-  if (!m) return drawArmDialog(s.hardware?.mountReview);
+  if (!m) return drawArmDialog(s.hardware?.shelfReview || s.hardware?.mountReview);
   const go = raw("armPath", "send"),
     stop = raw("armPath", "stop");
   const held = m.controller === "ST_HOLDING" && s.link.connected;
@@ -2873,9 +2875,11 @@ function drawArmDialog(r) {
   if (!r && armDialog.open) armDialog.close();
   if (!r || armDialog.open || armToken === r.token || dismissedToken === r.token) return;
   armToken = r.token;
+  armDialog.dataset.action = r.action || "";
   const pair = r.side === "both";
   const titles = {
     prepare: "双臂待命|Prepare both arms",
+    shelf: "货架待命|Prepare Shelf",
     park: "双臂停车位|Park both arms",
     home: "官方回位|Home",
   };
@@ -2903,6 +2907,7 @@ function drawArmDialog(r) {
               bi(
                 {
                   prepare: "原厂待命|OpenPI Prepare",
+                  shelf: "双臂抬高 · 货架待命|Raised arms · Prepare Shelf",
 
                   park: "左右 J3 ±85°|Park",
                 }[r.action],
@@ -2918,6 +2923,10 @@ function drawArmDialog(r) {
             ["手臂|Arm", bi(r.side === "left" ? "左臂|Left arm" : "右臂|Right arm")],
             ["末端位移|End-effector displacement", r.distance.toFixed(1) + " cm"],
           ];
+  if (r.action === "shelf") {
+    rows.push(["抓取点高度|Grasp point Z", "≈ −22 cm (30 mm)"]);
+    rows.push(["现场确认|Check clearance", bi("货架未建模|Shelf not modeled")]);
+  }
   if (r.method && r.action !== "home") rows.push(["控制方式|Command", r.method]);
   if (["MoveP","MoveL"].includes(r.method)) rows.push(["本地碰撞检查|Tron2 GUI collision check", bi("不执行|Skipped")]);
   if (pair && r.includeTable === false) rows.push(["环境|Scene", bi("无桌测试|No table")]);
@@ -3169,7 +3178,7 @@ host.addEventListener("click", (e) => {
         const token = (dismissedToken = armToken);
         armToken = null;
         b.disabled = true;
-        if (state.sources) send("isaac", ["confirmExit", token]);
+        if (state.sources) send("isaac", [armDialog.dataset.action === "shelf" ? "confirmShelf" : "confirmExit", token]);
         else send("robotPath", ["confirm", token]);
         get("armConfirm").close();
       } else if (val === "stop") send("robotPath", "stop");

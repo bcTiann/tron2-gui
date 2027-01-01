@@ -96,6 +96,64 @@ class JointMoveTests(TestCase):
             self.assertIsNone(s.link.web_job)
             s.motion.reset()
 
+    def test_shelf_prepare_mobile_only_requires_review(self):
+        from dataclasses import replace
+        from tron2_pose_studio.station.quick_poses import READY, SHELF_READY, SPREAD, point, preset_plan, prepare_preset
+        from tron2_pose_studio.station.web_motion import PathJob
+
+        s = self.s
+        s.inspector = None
+        s.route = None
+        s.status = "ok"
+
+        def request(action, arg):
+            s.sources.action(s, "a", [0, "motion", [action, arg]])
+        request("shelf", s.revision)
+        self.assertIsNone(s.motion.pending)
+        directory = assets.CACHE.parent / assets.MOBILE_COMMIT / "DACH_TRON2B"
+        if not (directory / "urdf/robot_grasper.urdf").exists():
+            self.skipTest("Requires the cached TRON2B arm model")
+        with patch.object(assets, "urlopen", side_effect=AssertionError("Offline only")):
+            vendor, xml = assets.mobile_arms()
+        cal = SimpleNamespace(provenance={"urdf": {"path": str(vendor)}})
+        s.scene = replace(Scene.load(xml, cal), retraction_mm=0, table_enabled=False,
+                          start=(*READY, .84, .07), openings=(94., 94.))
+        s.link.args.mobile = True
+        s.link.mobile_control.arm_ready.return_value = True
+        pose = s.link.latest.pose = Pose(s.scene.start, s.scene.openings)
+        s.post = Mock()
+        for side in ("left", "right"):
+            before = point(s.scene, side, READY, 30)
+            after = point(s.scene, side, SHELF_READY, 30)
+            np.testing.assert_allclose(after, (*before[:2], -.22), atol=.0005)
+        for accept in (False, True):
+            future = s.pool.submit.return_value = Future()
+            request("shelf", s.revision)
+            fn, *args = s.pool.submit.call_args.args
+            self.assertIs(fn, preset_plan)
+            future.set_result(fn(*args))
+            s.apply("presetPlanned", future, None)
+            self.assertIsNone(s.link.web_job)
+            review = s.sources.control(s, s.motion.state(s))["shelfReview"]
+            self.assertEqual(review["method"], "MoveJ")
+            request("confirmShelf", "stale")
+            self.assertIsNone(s.link.web_job)
+            request("confirmShelf" if accept else "cancelShelf", review["token"])
+            if not accept:
+                request("confirmShelf", review["token"])
+                self.assertIsNone(s.link.web_job)
+        job = s.link.web_job
+        np.testing.assert_allclose(job.direct_target(pose), SHELF_READY)
+        parked = replace(s.scene, start=(*np.deg2rad([0,0,85,0,0,0,0,0,0,-85,0,0,0,0]), .84, .07))
+        plan, _ = preset_plan(parked, "shelf", 50, 30, Event())
+        np.testing.assert_allclose(plan["waypoints"][1], SPREAD)
+        rows, _ = prepare_preset(plan, parked, Pose(parked.start, parked.openings))
+        np.testing.assert_allclose(rows[-1, :14], SHELF_READY)
+        self.assertTrue(np.all(rows[:, 14:] == parked.start[14:]))
+        with self.assertRaisesRegex(ValueError, "Missing preset stage"):
+            PathJob(dict(plan, waypoints=plan["waypoints"][::2]), parked, None).direct_target(
+                Pose(parked.start, parked.openings))
+
     def test_no_route_exact_angles_one_request_with_fresh_other_arm(self):
         s = self.s
         s.edit_arm_goal(["right", 0, 1.234567])

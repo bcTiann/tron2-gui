@@ -327,6 +327,10 @@ class WebMotion:
     def can_preset(self, s):
         return self.controller in ("ST_DEVED", "ST_HOLDING") and self.available(s) and self.live_start(s)
 
+    @staticmethod
+    def shelf_enabled(s):
+        return getattr(s.link.args, "mobile", False) is True and s.scene.retraction_mm is not None
+
     def can_move_joints(self, s):
         return bool(
             self.controller == "ST_DEVED"
@@ -361,6 +365,8 @@ class WebMotion:
             return False
         if action == "joints":
             return self.can_move_joints(s)
+        if action == "shelf":
+            return self.shelf_enabled(s) and self.can_preset(s)
         if action in GOALS:
             return self.can_preset(s)
         return route is s.route and self.ready(s)
@@ -427,7 +433,8 @@ class WebMotion:
             self.offer(s, {"action": "home"}, {"schema": "tron2.home.v1"})
             return
         if action == "preset":
-            require(key in GOALS and self.can_preset(s) and not self.pending, "Preset unavailable")
+            known = key in GOALS or (key == "shelf" and self.shelf_enabled(s))
+            require(known and self.can_preset(s) and not self.pending, "Preset unavailable")
             self.reset()
             cancel = Event()
             measured = link.latest.pose
@@ -573,6 +580,7 @@ class WebMotion:
             "controller": self.controller,
             "home": self.can_home(s),
             "preset": self.can_preset(s) and not self.pending,
+            "shelfEnabled": self.shelf_enabled(s),
             "method": self.job.method if self.job else None,
             "tableFreePresets": getattr(s.link.args, "presets_without_table", False),
             "review": self.review[2] if self.review else None,

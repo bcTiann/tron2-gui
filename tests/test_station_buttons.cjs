@@ -128,7 +128,7 @@ test("a single-arm IK result permits manual planning after invalid_start", () =>
 test("body separation confirmation shows selected travel for a single arm and pair", () => {
   for (const side of ["right", "both"]) {
     const details = {};
-    const dialog = {querySelector: () => ({}), showModal() { this.open = true; }};
+    const dialog = {dataset: {}, querySelector: () => ({}), showModal() { this.open = true; }};
     const btn = {matches: () => false, setAttribute() {}, getAttribute() {}, focus() {}};
     const ctx = {get: () => details, armDialog: dialog, raw: () => btn,
       armToken: null, dismissedToken: null};
@@ -142,6 +142,23 @@ test("body separation confirmation shows selected travel for a single arm and pa
     assert.match(details.innerHTML, side === "both" ? /Both arms/ : /Right arm/);
     assert.match(btn.innerHTML, /Confirm execution/);
   }
+});
+
+test("Shelf Prepare reviews both arms and shows the shelf clearance reminder", () => {
+  const details = {}, title = {}, dialog = {dataset: {}, querySelector: () => title, showModal() { this.open = true; }};
+  const btn = {matches: () => false, setAttribute() {}, getAttribute() {}, focus() {}};
+  const ctx = {get: () => details, armDialog: dialog, raw: () => btn, armToken: null, dismissedToken: null};
+  vm.runInNewContext(source.slice(source.indexOf("const bi ="), source.indexOf("const button =")) +
+    source.slice(source.indexOf("const setBi ="), source.indexOf("const toast =")) +
+    source.slice(source.indexOf("function drawArmDialog("), source.indexOf("function draw(s)")), ctx);
+  ctx.drawArmDialog({action:"shelf", side:"both", method:"MoveJ", token:"s", seconds:2, percent:50,
+    distance:[10.7,8.4], segments:1});
+  assert.equal(dialog.open,true);
+  assert.equal(dialog.dataset.action,"shelf");
+  assert.match(title.outerHTML,/Prepare Shelf/);
+  assert.match(details.innerHTML,/10.7 \/ 8.4 cm/);
+  assert.match(details.innerHTML,/Shelf not modeled/);
+  assert.match(btn.innerHTML,/Confirm execution/);
 });
 
 test("MoveP and MoveL stay visible during mobile feedback", () => {

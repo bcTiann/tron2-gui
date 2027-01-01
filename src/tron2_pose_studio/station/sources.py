@@ -229,6 +229,8 @@ class Sources:
         settling = self.fit_status in ("sampling", "fitting")
         return {
             "real": True,
+            "shelfEnabled": bool(motion and motion.get("shelfEnabled")),
+            "shelfReview": motion["review"] if motion and (motion.get("review") or {}).get("action") == "shelf" else None,
             "mountReview": motion["review"] if motion and (motion.get("review") or {}).get("mountExit") else None,
             "check": check.get("status"),
             "mode": (motion or {}).get("controller"),
@@ -329,7 +331,11 @@ class Sources:
             return
         state = self.control(s, m.state(s))
         self.quick_error = ""
-        if action in ("prepare", "park") and state["canPreset"]:
+        if action == "shelf" and state["shelfEnabled"] and state["canPreset"]:
+            # Keep this separate from the automatic dispatch of the OEM presets.
+            self.preset = None
+            m.action(s, uid, ["preset", action])
+        elif action in ("prepare", "park") and state["canPreset"]:
             m.action(s, uid, ["preset", action])
             self.preset = action
         elif action == "moveJ" and state["jointReady"]:
@@ -376,6 +382,16 @@ class Sources:
             s.isaac.adjust(s, val)
         elif self.current == "robot":
             if key == "motion":
+                if val[0] in ("confirmShelf", "cancelShelf"):
+                    m = s.motion
+                    if (not m or not m.review or m.review[2].get("action") != "shelf"
+                            or val[1] != m.review[2]["token"]):
+                        return
+                    if val[0] == "cancelShelf":
+                        m.action(s, s.link.owner, "cancel")
+                    elif not self.busy(s) and self.control(s, m.state(s))["canPreset"]:
+                        m.action(s, s.link.owner, ["confirm", val[1]])
+                    return
                 if val[0] in ("confirmExit", "cancelExit"):
                     m = s.motion
                     if (not m or not m.review or not m.review[2].get("mountExit")

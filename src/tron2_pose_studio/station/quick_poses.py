@@ -17,6 +17,23 @@ from .trial_plan import HZ, START_RAD, grid, require
 
 PARKED, SPREAD, READY = PREPARE_PATHS[OPENPI].arms
 GOALS = {"prepare": READY, "park": tuple(PARK_RAD)}
+# Preserve OpenPI hand orientations and XY. Both grasp points at Z ≈ -220 mm
+# with the 30 mm tool offset. No head, gripper or platform commands.
+SHELF_READY = (
+    -0.0211266, 0.309653, 0.0182004, -1.9357989, 0.3438174, 0.4469903, 0.0181293,
+    -0.0225814, -0.3106201, -0.0109355, -1.860819, -0.3102087, 0.3073546, 0.0074348,
+)
+SHELF_PATH = replace(
+    PREPARE_PATHS[OPENPI], arms=(PARKED, SPREAD, SHELF_READY),
+    labels=("双臂侧展", "货架待命"),
+)
+
+
+def preset_goal(scene, name):
+    if name == "shelf":
+        require(scene.retraction_mm is not None, "Shelf Prepare requires a mobile scene")
+        return SHELF_READY
+    return GOALS[name]
 
 
 def point(scene, side, q, offset):
@@ -47,7 +64,11 @@ def choose_path(scene, name, cancel, include_table=True, *, limits=None, via=Non
 
 def _moves(scene, name, start):
     """Use the same feedback-dependent stages as the original pendant."""
-    ref = PREPARE_PATHS[OPENPI if name == "prepare" else PARK]
+    if name == "shelf":
+        require(scene.retraction_mm is not None, "Shelf Prepare requires a mobile scene")
+        ref = SHELF_PATH
+    else:
+        ref = PREPARE_PATHS[OPENPI if name == "prepare" else PARK]
     tcp = None
     if ref.needs_tcp(start):
         tcp = SimpleNamespace(
@@ -136,7 +157,7 @@ def checked_preset(plan, scene):
         path.ndim == 2 and path.shape[1] == 14 and len(path) >= 2 and np.isfinite(path).all(),
         "Invalid preset path",
     )
-    require(np.allclose(path[-1], GOALS[plan["name"]], atol=1e-7, rtol=0), "Preset goal changed")
+    require(np.allclose(path[-1], preset_goal(scene, plan["name"]), atol=1e-7, rtol=0), "Preset goal changed")
     require(np.allclose(path[0], plan["q"][:14], atol=1e-8, rtol=0), "Preset start changed")
     lifts = plan.get("lift_segments", 0)
     require(0 <= lifts < len(path) - 1, "Invalid lift")
