@@ -1,0 +1,32 @@
+{
+  "robot": {
+    "base_link": "base_Link",
+    "camera_frame": "head_camera_color_optical_frame",
+    "pitch_link": "head_pitch_Link",
+    "head_joint_names": [
+      "head_pitch_Joint",
+      "head_yaw_Joint"
+    ],
+    "arm_joint_names": {
+      "left": [
+        "proximal_pitch_L_Joint",
+        "proximal_roll_L_Joint",
+        "proximal_yaw_L_Joint",
+        "elbow_L_Joint",
+        "wrist_yaw_L_Joint",
+        "wrist_pitch_L_Joint",
+        "wrist_roll_L_Joint"
+      ],
+      "right": [
+        "proximal_pitch_R_Joint",
+        "proximal_roll_R_Joint",
+        "proximal_yaw_R_Joint",
+        "elbow_R_Joint",
+        "wrist_yaw_R_Joint",
+        "wrist_pitch_R_Joint",
+        "wrist_roll_R_Joint"
+      ]
+    },
+    "urdf": "assembly.urdf"
+  }
+}

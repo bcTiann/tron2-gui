@@ -18,6 +18,16 @@ uv run --locked tron2-gui
 
 浏览器会打开 [本地工作空间](http://127.0.0.1:8767/)。默认离线，首次运行自动下载并校验[机器人模型](NOTICE.md)。端口占用时加 `--port 8768`。也可以先运行 `uv run --locked tron2-gui --fetch-model`，复制打印出的模型目录，在另一台已装好依赖的机器上用 `--model-dir /path/to/DACH_TRON2A` 指定它。
 
+### 206 / 560 真机点云
+
+Git 源码包含 [206 和 560 的实测三相机标定及 SSH 检查步骤](calibration/README.md)。在仓库根目录将以下两个地址换成实际主控和相机电脑地址，确认 SSH 免密登录后运行。核对完整编号，点击「连接真机」。仅用于相机安装未变的对应设备，其他设备请使用自己的标定。
+
+```bash
+uv run --locked --extra camera tron2-gui --detect --read-only \
+  --robot-host robot.local --camera-host user@camera.local \
+  --profiles calibration/robots.json
+```
+
 ### 切换机器人
 
 macOS 双击 [Tron2-GUI.command](Tron2-GUI.command)。选 1 或 2 离线预览，选 3 只读，选 4 整机控制，选 5 仅移动平台。连接真机时输入主控地址，设备编号留空即可自动识别。

@@ -1,0 +1,10 @@
+{
+  "DACH_TRON2A_206": {
+    "calibration_root": "calibration",
+    "bundle": "calibration/DACH_TRON2A_206/bundle.json"
+  },
+  "DACH_TRON2B_560": {
+    "calibration_root": "calibration",
+    "bundle": "calibration/DACH_TRON2B_560/bundle.json"
+  }
+}

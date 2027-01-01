@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "sp_vision_left_wrist_extrinsics",
+  "passed": true,
+  "camera_frame": "left_wrist_camera_color_optical_frame",
+  "mount_link": "wrist_roll_L_Link",
+  "T_wrist_roll_camera": [
+    [
+      0.0026610267162886676,
+      0.9667894923695891,
+      -0.25556016195911124,
+      0.07002125328096012
+    ],
+    [
+      0.9999960250304442,
+      -0.002334444529954998,
+      0.0015812311809889346,
+      -0.006429405785157269
+    ],
+    [
+      0.000932126668627381,
+      -0.255563353813665,
+      -0.966791861430052,
+      -0.09586277143653575
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "joint_compensation": {
+    "joint_name": "proximal_roll_L_Joint",
+    "arm_q14_index": 1,
+    "offset_rad": 0.003790605290686228,
+    "offset_deg": 0.21718568495628143,
+    "usage_fk": "add offset_rad to the measured joint for FK"
+  }
+}

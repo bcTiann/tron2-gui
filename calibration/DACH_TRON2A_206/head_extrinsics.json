@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "sp_vision_pitch_camera_extrinsics",
+  "passed": true,
+  "T_pitch_camera": [
+    [
+      0.02225676526112541,
+      -0.0029514486219810454,
+      0.9997479309061572,
+      0.035062848635991455
+    ],
+    [
+      -0.9997209495515473,
+      -0.007983401565685222,
+      0.02223259605158895,
+      -0.03809970349845002
+    ],
+    [
+      0.00791577083190731,
+      -0.999963776469164,
+      -0.0031283097135521576,
+      0.047208399075678587
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "pitch_link": "head_pitch_Link",
+  "head_joint_names": [
+    "head_pitch_Joint",
+    "head_yaw_Joint"
+  ],
+  "frame_convention": "T_A_B maps coordinates from frame B into frame A"
+}
