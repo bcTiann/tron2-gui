@@ -3179,3 +3179,16 @@ body:has(#feedRail:not([hidden])) #root {
 #studio .yawRamp small { display: none; }
 #studio #yawDetail .line b { font-size: 12px; }
 #studio #yawDetail .line strong { font-size: 14px; color: var(--accent); }
+
+#studio #headTargets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr)) auto;
+  align-items: end;
+  gap: 8px;
+  margin: 6px 0 2px;
+}
+#studio #headTargets label { font-size: 12px; color: var(--dim); }
+#studio #headTargets small { font-size: 10px; }
+#studio #quickDock #headTargets input { display: block; margin-top: 4px; touch-action: auto; box-sizing: border-box; }
+#studio #headTargets input:invalid { border-color: #ef836e; }
+#studio #quickDock #headTargets button { height: 30px; padding-inline: 9px; color: var(--accent); background: var(--on); }

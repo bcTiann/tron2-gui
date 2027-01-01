@@ -15,6 +15,7 @@ uv run --locked tron2-gui --studio-sources --read-only \
 | 关闭仿真进程 / Shut down Isaac | 结束本实例启动的 Isaac 任务，释放该任务的 GPU |
 | 相机 / RGB-D → 显示自身点云 / Show robot points | 默认保留机器人表面，关闭后过滤贴近机器人的点。这个开关与增强滤波相互独立 |
 | 相机 / RGB-D → 增强点云 / Enhanced | 真机默认开启。可切回「原始点云 / Original」对比，高清档优先采样双手和黄色目标附近 |
+| 头部相机 / Head camera | 输入俯仰、偏航的绝对角度（°），可填小数。点击「应用」或按 Enter 发送，留空的轴保持不变。Esc 清空，灰字为实测值。正俯仰向下，正偏航向左。 / Enter absolute pitch and yaw in degrees. Apply or Enter sends only filled fields. Esc discards edits. |
 | 目标位姿 / TCP pose | 单臂及双臂规划允许夹指与模型桌面沿竖直方向重叠至 6 cm。夹爪基座、腕部、相机、支架、其他障碍物和自碰撞仍按原几何检查 |
 | 场景 / Scene → 真机桌面 / Robot table | 从深度更新、手动编辑，或同时关闭显示和碰撞。图层里的显示开关只影响渲染 |
 | 双臂待命 / Prepare、双臂下垂 / Park | 直接使用实测关节角，超出规划范围也可点。按示教器原顺序执行。待命与下垂互切必经侧展，多段用 ServoJ，仅剩一段且无需绕行时用 MoveJ。头部和夹爪保持当前值 |

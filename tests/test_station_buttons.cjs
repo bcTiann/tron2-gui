@@ -171,3 +171,51 @@ test("MoveP and MoveL stay visible during mobile feedback", () => {
     assert.equal(run.disabled, false);
   }
 });
+
+test("head targets submit only explicit, valid degrees with live control", () => {
+  const calls = [];
+  const io = {canAdjust:true, status:"live", ranges:[[-44.9,-89.9],[59.9,89.9]], feedback:[5,6]};
+  const field = () => ({
+    value:"", get valueAsNumber(){ return Number(this.value); },
+    reportValidity(){ return !this.invalid; },
+  });
+  const headPitch = field(), headYaw = field();
+  const controls = {
+    state:{io}, get:id=>({headPitch,headYaw})[id],
+    axesQuick:[0,1].map(()=>({min:-90,max:90,style:{setProperty(){}}})),
+    axisDock:{addEventListener(name,fn){this.click=fn;}},
+    clearTimeout, send:(key,data)=>calls.push([key,JSON.stringify(data)]),
+  };
+  vm.runInNewContext(source.slice(source.indexOf("let queuedAxes"),source.indexOf("function drawQuick(")) +
+    source.slice(source.indexOf('axisDock.addEventListener("click"'),source.indexOf('lifecycle.signal.addEventListener("abort", () => clearTimeout(sendTimer))')),controls);
+  const apply = () => controls.axisDock.click({
+    target:{closest:()=>({dataset:{aux:"applyHead"}})},stopPropagation(){},
+  });
+  apply();
+  headPitch.value = "-12.35";
+  headYaw.value = "91";
+  apply();
+  headYaw.value = "15.5";
+  headPitch.invalid = true;
+  apply();
+  headPitch.invalid = false;
+  io.canAdjust = false;
+  apply();
+  io.canAdjust = true;
+  io.status = "stale";
+  apply();
+  assert.deepEqual(calls,[]);
+  io.status = "live";
+  apply();
+  assert.equal(headPitch.value + headYaw.value,"");
+  headYaw.value = "0";
+  apply();
+  headPitch.value = "22.1";
+  apply();
+  apply();
+  assert.deepEqual(calls,[
+    ["quickControl",'{"0":-12.35,"1":15.5}'],
+    ["quickControl",'{"1":0}'],
+    ["quickControl",'{"0":22.1}'],
+  ]);
+});

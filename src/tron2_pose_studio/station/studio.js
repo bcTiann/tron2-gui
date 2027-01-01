@@ -375,6 +375,11 @@ ${jawRow(3,"右夹爪|Right gripper","右夹爪","right gripper")}
 ${auxButton("center",0,"回中|Center")}${auxButton("initial",0,"初始|Initial")}</div>
 ${auxRow(0,"俯仰|Pitch",auxButton(0,-5,"抬头 5°|Look up 5°","↑"),auxButton(0,5,"低头 5°|Look down 5°","↓"))}
 ${auxRow(1,"偏航|Yaw",auxButton(1,5,"左转 5°|Look left 5°","←"),auxButton(1,-5,"右转 5°|Look right 5°","→"))}
+<div id="headTargets">
+<label>${bi("俯仰|Pitch")} °<input id="headPitch" type="number" step="any" placeholder="—" disabled></label>
+<label>${bi("偏航|Yaw")} °<input id="headYaw" type="number" step="any" placeholder="—" disabled></label>
+<button type="button" data-aux="applyHead" disabled>${bi("应用|Apply")}</button>
+</div>
 </div></details>
 <details id="gripMenu"><summary title="速度与力度 · Speed & force">速度 / 力度 ${icon("down")}</summary>
 <div id="gripTray">
@@ -1209,6 +1214,7 @@ function drawSources(s, prev) {
     queuedAxes = {};
     sendTimer = 0;
     heldAxis = null;
+    clearHeadTargets();
     loadedSince = loadedSets = 0;
     decodedFps = null;
     if (!s.vision.stamp) for (const img of all(".photo img")) {
@@ -2036,8 +2042,28 @@ function changeAxes(values, immediate = false) {
   if (immediate) sendAxes();
   else if (!sendTimer) sendTimer = setTimeout(sendAxes, 55);
 }
+const headTargets = [get("headPitch"), get("headYaw")];
+function clearHeadTargets() {
+  for (const input of headTargets) input.value = "";
+}
+function applyHeadTargets() {
+  const io = state?.io;
+  if (!io?.canAdjust || io.status !== "live" || !io.feedback) return;
+  const values = {};
+  for (const [i, input] of headTargets.entries()) {
+    if (!input.reportValidity()) return;
+    if (input.value === "") continue;
+    const v = input.valueAsNumber;
+    if (!Number.isFinite(v) || v < io.ranges[0][i] || v > io.ranges[1][i]) return;
+    values[i] = v;
+  }
+  if (!Object.keys(values).length) return;
+  changeAxes(values, true);
+  clearHeadTargets();
+}
 function drawQuick(s) {
   const a = s.io;
+  if (!a?.canAdjust || !a.feedback || a.status !== "live") clearHeadTargets();
   show("workspaceOpening", !a);
   if (!a) {
     if (s.sources) {
@@ -2057,6 +2083,8 @@ function drawQuick(s) {
   axisDock.hidden = !camera && s.page === "teach";
   headImage.draggable = false;
   for (const el of axisDock.querySelectorAll("input,button")) el.disabled = !a.canAdjust;
+  for (const el of get("headTargets").querySelectorAll("input,button"))
+    el.disabled = !a.canAdjust || !a.feedback || a.status !== "live";
   const moving = Object.keys(a.quick).length > 0;
   const label = a.status !== "live" ? "未就绪|Not ready" :
     !a.canAdjust ? "暂停|Paused" : moving ? "调节中|Moving" : a.real ? "真机|Robot" : "仿真|Sim";
@@ -2075,6 +2103,13 @@ function drawQuick(s) {
   axesQuick.forEach((input, i) => {
     input.min = Math.ceil(a.ranges[0][i] * 10 - 1e-8) / 10;
     input.max = Math.floor(a.ranges[1][i] * 10 + 1e-8) / 10;
+    if (i < 2) {
+      const target = headTargets[i];
+      target.min = a.ranges[0][i];
+      target.max = a.ranges[1][i];
+      target.placeholder = fmt(a.feedback[i], 1);
+      target.title = input.min + "° … " + input.max + "° · 留空保持当前角度 / Blank keeps current angle";
+    }
     if (i !== heldAxis && !(i in queuedAxes))
       drawThumb(i, a.quick[i] ?? a.clawTargets?.[i-2] ?? a.feedback[i]);
   });
@@ -2088,17 +2123,23 @@ for (const slider of gripMenu.querySelectorAll("input")) {
 }
 axesQuick.forEach((input, i) => {
   input.onpointerdown = () => { heldAxis = i; };
-  input.oninput = () => changeAxes({ [i]: input.valueAsNumber });
+  input.oninput = () => {
+    if (i < 2) clearHeadTargets();
+    changeAxes({ [i]: input.valueAsNumber });
+  };
   input.onchange = input.onpointerup = input.onpointercancel = input.onblur = () => {
     heldAxis = null;
     sendAxes();
   };
 });
+dock.addEventListener("toggle", () => { if (!dock.open) clearHeadTargets(); });
 axisDock.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || !state?.io?.canAdjust) return;
   e.stopPropagation();
   const key = b.dataset.aux;
+  if (key === "applyHead") return applyHeadTargets();
+  if (["center", "initial", "0", "1"].includes(key)) clearHeadTargets();
   if (key === "center") changeAxes({ 0: 0, 1: 0 }, true);
   else if (key === "initial") {
     const [pitch, yaw] = state.io.home;
@@ -3530,6 +3571,15 @@ document.addEventListener(
 document.addEventListener(
   "keydown",
   (e) => {
+    if (headTargets.includes(e.target)) {
+      if (!e.isComposing && (e.key === "Enter" || e.key === "Escape")) {
+        e.preventDefault();
+        if (e.key === "Escape") clearHeadTargets();
+        else if (!e.repeat) applyHeadTargets();
+      }
+      e.stopImmediatePropagation();
+      return;
+    }
     if (videoEditor.shortcut(e)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (e.key === "Escape" && pickingSurface) {
       armSurface(false);
@@ -3622,6 +3672,7 @@ ws.onmessage = (event) => {
   }
 };
 ws.onclose = () => {
+  clearHeadTargets();
   mobilePanel?.disconnect();
   armDialog.close();
   show("armControl", false);
